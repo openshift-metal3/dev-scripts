@@ -546,6 +546,20 @@ set -x
 # ENABLE_BOOTSTRAP_STATIC_IP option above).
 # export EXTERNAL_LOADBALANCER=1
 
+# EXTERNAL_DNS -
+# When set to any value this will render platform.baremetal.dnsRecordsType:
+# External into the install-config, so the cluster does not serve the api,
+# api-int and *.apps records from its internal DNS. The records are instead
+# served by the dnsmasq instances dev-scripts configures on the host: api and
+# api-int from the libvirt network, which the nodes use as upstream DNS, and
+# *.apps from the host dnsmasq.
+# Requires EXTERNAL_LOADBALANCER (and therefore single stack and
+# ENABLE_BOOTSTRAP_STATIC_IP), since External records are only allowed with a
+# UserManaged load balancer. Until the OnPremDNSRecords feature gate is enabled
+# by default, a FEATURE_SET that enables it (TechPreviewNoUpgrade or
+# DevPreviewNoUpgrade) is also required.
+# export EXTERNAL_DNS=1
+
 # ADDN_DNS -
 # Additional DNS server for the dev-scripts host (not the target cluster).
 # This server will be used after dev-scripts reconfigures networking on the

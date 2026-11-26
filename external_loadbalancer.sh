@@ -104,7 +104,7 @@ backend ironic
     server bootstrap ${bootstrap}:6385 check check-ssl inter 30s fall 2 rise 3 verify none
 EOF
 
-sudo podman run -d  --net host -v "${WORKING_DIR}":/etc/haproxy/:z --entrypoint bash --name extlb quay.io/openshift/origin-haproxy-router  -c 'haproxy -f /etc/haproxy/haproxy.cfg'
+sudo podman run -d  --net host -v "${WORKING_DIR}":/etc/haproxy/:z --entrypoint bash --name extlb "${EXTERNAL_LOADBALANCER_IMAGE}"  -c 'haproxy -f /etc/haproxy/haproxy.cfg'
 
 sleep 5
 
