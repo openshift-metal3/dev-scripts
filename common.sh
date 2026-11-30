@@ -6,9 +6,10 @@ export PATH="/usr/local/go/bin:$HOME/.local/bin:$PATH"
 # Set a PS4 value which logs the script name and line #.
 export PS4='+(${BASH_SOURCE}:${LINENO}): ${FUNCNAME[0]:+${FUNCNAME[0]}(): }'
 
-eval "$(go env)"
-
-export PATH="${GOPATH}/bin:$PATH"
+if command -v go &>/dev/null; then
+    eval "$(go env)"
+    export PATH="${GOPATH}/bin:$PATH"
+fi
 
 # Ensure if a go program crashes we get a coredump
 #
@@ -24,15 +25,16 @@ export GOTRACEBACK=crash
 export MOBY_DISABLE_PIGZ=true
 
 SCRIPTDIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-USER=`whoami`
-GROUP=`id -gn`
+USER=$(whoami)
+GROUP=$(id -gn)
 
 function error () {
+    # shellcheck disable=SC2068
     echo $@ 1>&2
 }
 
 is_lower_version () {
-  if [[ $(echo "$1 $2" | tr " " "\n" | sort -V | head -n1) != $2 ]]; then
+  if [[ $(echo "$1 $2" | tr " " "\n" | sort -V | head -n1) != "$2" ]]; then
     return 0
   else
     return 1
@@ -44,7 +46,7 @@ XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$(systemd-path user-configuration)}
 # Get variables from the config file
 if [ -z "${CONFIG:-}" ]; then
     # See if there's a config_$USER.sh in the SCRIPTDIR
-    if [ -f ${SCRIPTDIR}/config_${USER}.sh ]; then
+    if [ -f "${SCRIPTDIR}/config_${USER}.sh" ]; then
         echo "Using CONFIG ${SCRIPTDIR}/config_${USER}.sh" 1>&2
         CONFIG="${SCRIPTDIR}/config_${USER}.sh"
     elif [[ -f "${XDG_CONFIG_HOME}/dev-scripts/config" ]]; then
@@ -56,7 +58,8 @@ if [ -z "${CONFIG:-}" ]; then
         exit 1
     fi
 fi
-source $CONFIG
+# shellcheck source=/dev/null
+source "$CONFIG"
 
 export CLUSTER_NAME=${CLUSTER_NAME:-ostest}
 
@@ -70,7 +73,7 @@ export BAREMETAL_NETWORK_NAME=${BAREMETAL_NETWORK_NAME:-${CLUSTER_NAME}bm}
 
 export BASE_DOMAIN=${BASE_DOMAIN:-test.metalkube.org}
 export CLUSTER_DOMAIN="${CLUSTER_NAME}.${BASE_DOMAIN}"
-export SSH_PUB_KEY="${SSH_PUB_KEY:-$(cat $HOME/.ssh/id_rsa.pub)}"
+export SSH_PUB_KEY="${SSH_PUB_KEY:-$(cat "$HOME/.ssh/id_rsa.pub")}"
 export SSH_KEY_FILE="${SSH_KEY_FILE:-$HOME/.ssh/id_rsa.pub}"
 
 # mirror images for installation in restricted network
@@ -112,21 +115,35 @@ export ALL_REGISTRY_DNS_NAMES=${ALL_REGISTRY_DNS_NAMES:-${LOCAL_REGISTRY_DNS_NAM
 # variables for local registry configuration
 export LOCAL_REGISTRY_PORT=${LOCAL_REGISTRY_PORT:-"5000"}
 export REGISTRY_USER=${REGISTRY_USER:-ocp-user}
-export REGISTRY_PASS=${REGISTRY_PASS:-ocp-pass}
 export REGISTRY_DIR=${REGISTRY_DIR:-$WORKING_DIR/registry}
 export REGISTRY_CREDS=${REGISTRY_CREDS:-$HOME/private-mirror-${CLUSTER_NAME}.json}
 export REGISTRY_CRT=registry.2.crt
 export REGISTRY_BACKEND=${REGISTRY_BACKEND:-"podman"}
+REGISTRY_PASS_FILE="${XDG_CONFIG_HOME}/dev-scripts/registry-pass"
+mkdir -p "$(dirname "${REGISTRY_PASS_FILE}")"
+
+if [[ -z "${REGISTRY_PASS:-}" ]]; then
+    if [[ ! -f "${REGISTRY_PASS_FILE}" ]]; then
+        touch "${REGISTRY_PASS_FILE}"
+        chmod 0600 "${REGISTRY_PASS_FILE}"
+        uuidgen > "${REGISTRY_PASS_FILE}"
+    fi
+    set +x
+    REGISTRY_PASS=$(<"${REGISTRY_PASS_FILE}")
+    set -x
+fi
+export REGISTRY_PASS
 
 # Set this variable to build the installer from source
 export KNI_INSTALL_FROM_GIT=${KNI_INSTALL_FROM_GIT:-}
 
-export OPENSHIFT_CLIENT_TOOLS_URL=https://mirror.openshift.com/pub/openshift-v4/$(uname -m)/clients/ocp/stable/openshift-client-linux.tar.gz
+OPENSHIFT_CLIENT_TOOLS_URL=https://mirror.openshift.com/pub/openshift-v4/$(uname -m)/clients/ocp/stable/openshift-client-linux.tar.gz
+export OPENSHIFT_CLIENT_TOOLS_URL
 
 # Note: when changing defaults for OPENSHIFT_RELEASE_STREAM, make sure to update
 #       doc in config_example.sh
 export OPENSHIFT_RELEASE_TYPE=${OPENSHIFT_RELEASE_TYPE:-nightly}
-export OPENSHIFT_RELEASE_STREAM=${OPENSHIFT_RELEASE_STREAM:-4.22}
+export OPENSHIFT_RELEASE_STREAM=${OPENSHIFT_RELEASE_STREAM:-5.1}
 if [[ "$OPENSHIFT_RELEASE_TYPE" == "ga" ]]; then
     if [[ -z "$OPENSHIFT_VERSION" ]]; then
       error "OPENSHIFT_VERSION is required with OPENSHIFT_RELEASE_TYPE=ga"
@@ -144,8 +161,9 @@ fi
 # DNS resolution for amd64.ocp.releases.ci.openshift.org fails
 # pretty regularly, so try a few times before giving up.
 function get_latest_ci_image() {
+    # shellcheck disable=SC2034
     for i in {1..3}; do
-        if curl -L https://amd64.ocp.releases.ci.openshift.org/api/v1/releasestream/${OPENSHIFT_RELEASE_STREAM}.0-0.${OPENSHIFT_RELEASE_TYPE}/latest | grep -o 'registry.ci.openshift.org[^"]\+'; then
+        if curl -L "https://amd64.ocp.releases.ci.openshift.org/api/v1/releasestream/${OPENSHIFT_RELEASE_STREAM}.0-0.${OPENSHIFT_RELEASE_TYPE}/latest"| grep -oE '(quay-proxy|registry)\.ci\.openshift\.org[^"]+'; then
             return
         fi
         echo "Failed to get CI image" 1>&2
@@ -159,7 +177,7 @@ function get_latest_ci_image() {
 # if we provide OPENSHIFT_RELEASE_IMAGE, do not curl. This is needed for offline installs
 if [ -z "${OPENSHIFT_RELEASE_IMAGE:-}" ]; then
   if [[ "$OPENSHIFT_RELEASE_TYPE" == "ga" ]]; then
-    LATEST_CI_IMAGE=$(curl -L https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OPENSHIFT_VERSION}/release.txt  | grep -o 'quay.io/openshift-release-dev/ocp-release[^"]\+')
+    LATEST_CI_IMAGE=$(curl -L "https://mirror.openshift.com/pub/openshift-v4/clients/ocp/${OPENSHIFT_VERSION}/release.txt"  | grep -o 'quay.io/openshift-release-dev/ocp-release[^"]\+')
   else
     LATEST_CI_IMAGE=$(get_latest_ci_image)
     if [ -z "$LATEST_CI_IMAGE" ]; then
@@ -169,7 +187,9 @@ if [ -z "${OPENSHIFT_RELEASE_IMAGE:-}" ]; then
   fi
 fi
 export OPENSHIFT_RELEASE_IMAGE="${OPENSHIFT_RELEASE_IMAGE:-$LATEST_CI_IMAGE}"
-export OPENSHIFT_INSTALL_PATH="${OPENSHIFT_INSTALL_PATH:-$GOPATH/src/github.com/openshift/installer}"
+if [[ -n "${GOPATH:-}" ]]; then
+    export OPENSHIFT_INSTALL_PATH="${OPENSHIFT_INSTALL_PATH:-$GOPATH/src/github.com/openshift/installer}"
+fi
 
 # Override the image to use for installing hive
 export HIVE_DEPLOY_IMAGE="${HIVE_DEPLOY_IMAGE:-registry.ci.openshift.org/openshift/hive-v4.0:hive}"
@@ -178,7 +198,8 @@ export HIVE_DEPLOY_IMAGE="${HIVE_DEPLOY_IMAGE:-registry.ci.openshift.org/openshi
 export OPENSHIFT_CI=${OPENSHIFT_CI:-""}
 export OPENSHIFT_VERSION=${OPENSHIFT_VERSION:-""}
 if [[ -z "$OPENSHIFT_CI" ]]; then
-  export OPENSHIFT_VERSION=${OPENSHIFT_VERSION:-$(echo $OPENSHIFT_RELEASE_IMAGE | sed "s/.*:\([[:digit:]]\.[[:digit:]]*\).*/\1/")}
+  # shellcheck disable=SC2001
+  export OPENSHIFT_VERSION=${OPENSHIFT_VERSION:-$(echo "$OPENSHIFT_RELEASE_IMAGE" | sed "s/.*:\([[:digit:]]\.[[:digit:]]*\).*/\1/")}
 fi
 
 # Disable image policy verification for local development
@@ -187,13 +208,10 @@ if [ "${OPENSHIFT_CI}" != "true" ] && [ "${OPENSHIFT_RELEASE_TYPE}" = "nightly" 
     export OPENSHIFT_INSTALL_EXPERIMENTAL_DISABLE_IMAGE_POLICY="true"
 fi
 
-export OPENSHIFT_RELEASE_TAG=$(echo $OPENSHIFT_RELEASE_IMAGE | sed -E 's/[[:alnum:]\/.-]*(release|okd).*://')
+OPENSHIFT_RELEASE_TAG="${OPENSHIFT_RELEASE_IMAGE##*:}"
+export OPENSHIFT_RELEASE_TAG
 
-# Use "ipmi" for 4.3 as it didn't support redfish, for other versions
-# use "redfish", unless its CI where we use "mixed"
-if [[ "$OPENSHIFT_VERSION" == "4.3" ]]; then
-  export BMC_DRIVER=${BMC_DRIVER:-ipmi}
-elif [[ -z "$OPENSHIFT_CI" ]]; then
+if [[ -z "$OPENSHIFT_CI" ]]; then
   export BMC_DRIVER=${BMC_DRIVER:-redfish}
 else
   export BMC_DRIVER=${BMC_DRIVER:-mixed}
@@ -203,18 +221,13 @@ if [[ "$PROVISIONING_NETWORK_PROFILE" == "Disabled" ]]; then
   export BMC_DRIVER="redfish-virtualmedia"
 fi
 
-# Both utils.sh and 04_setup_ironic.sh use this log file, so set the
+# Both utils.sh and prepare_images.sh use this log file, so set the
 # name one time. Users should not override this.
 export MIRROR_LOG_FILE=${REGISTRY_DIR}/${CLUSTER_NAME}-image_mirror-${OPENSHIFT_RELEASE_TAG}.log
 
 # Switch Container Images to upstream, Installer defaults these to the openshift version
 if [ "${UPSTREAM_IRONIC:-false}" != "false" ] ; then
     export IRONIC_LOCAL_IMAGE=${IRONIC_LOCAL_IMAGE:-"quay.io/metal3-io/ironic:main"}
-# Starting from Openshift 4.9 the ironic-inspector container is not used anymore
-    # FIXME: $OPENSHIFT_VERSION is not defined in CI
-    if is_lower_version $OPENSHIFT_VERSION 4.9; then
-        export IRONIC_INSPECTOR_LOCAL_IMAGE=${IRONIC_INSPECTOR_LOCAL_IMAGE:-"quay.io/metal3-io/ironic-inspector:master"}
-    fi
     export IRONIC_STATIC_IP_MANAGER_LOCAL_IMAGE=${IRONIC_STATIC_IP_MANAGER_LOCAL_IMAGE:-"quay.io/metal3-io/static-ip-manager"}
     export BAREMETAL_OPERATOR_LOCAL_IMAGE=${BAREMETAL_OPERATOR_LOCAL_IMAGE:-"quay.io/metal3-io/baremetal-operator"}
 fi
@@ -256,6 +269,7 @@ ROOT_DISK_NAME=${ROOT_DISK_NAME-"/dev/sda"}
 # Length of DHCP leases
 export DHCP_LEASE_EXPIRY=${DHCP_LEASE_EXPIRY:-60}
 export LIBVIRT_FIRMWARE=${LIBVIRT_FIRMWARE:-uefi}
+export LIBVIRT_VOLUME_POOL=${LIBVIRT_VOLUME_POOL:-oooq_pool}
 
 FILESYSTEM=${FILESYSTEM:="/"}
 
@@ -284,6 +298,7 @@ export NUM_WORKERS=${NUM_WORKERS:-"2"}
 export NUM_ARBITERS=${NUM_ARBITERS:-"0"}
 export NUM_EXTRA_WORKERS=${NUM_EXTRA_WORKERS:-"0"}
 export NUM_ARM_WORKERS=${NUM_ARM_WORKERS:-"0"}
+export NUM_LANDINGZONE=${NUM_LANDINGZONE:-"0"}
 export EXTRA_WORKERS_ONLINE_STATUS=${EXTRA_WORKERS_ONLINE_STATUS:-"true"}
 export EXTRA_WORKERS_NAMESPACE=${EXTRA_WORKERS_NAMESPACE:-"openshift-machine-api"}
 export VM_EXTRADISKS=${VM_EXTRADISKS:-"false"}
@@ -293,6 +308,11 @@ export MASTER_HOSTNAME_FORMAT=${MASTER_HOSTNAME_FORMAT:-"master-%d"}
 export ARBITER_HOSTNAME_FORMAT=${ARBITER_HOSTNAME_FORMAT:-"arbiter-%d"}
 export WORKER_HOSTNAME_FORMAT=${WORKER_HOSTNAME_FORMAT:-"worker-%d"}
 export EXTRA_WORKER_HOSTNAME_FORMAT=${EXTRA_WORKER_HOSTNAME_FORMAT:-"extraworker-%d"}
+export LANDINGZONE_HOSTNAME_FORMAT=${LANDINGZONE_HOSTNAME_FORMAT:-"landingzone-%d"}
+
+export LANDINGZONE_MEMORY=${LANDINGZONE_MEMORY:-8192}
+export LANDINGZONE_DISK=${LANDINGZONE_DISK:-60}
+export LANDINGZONE_VCPU=${LANDINGZONE_VCPU:-4}
 
 # Ironic vars (Image can be use <NAME>_LOCAL_IMAGE to override)
 export IRONIC_IMAGE=${IRONIC_IMAGE:-"quay.io/metal3-io/ironic:main"}
@@ -303,7 +323,7 @@ export IRONIC_IMAGES_DIR="${IRONIC_DATA_DIR}/html/images"
 export VBMC_IMAGE=${VBMC_IMAGE:-"quay.io/metal3-io/vbmc"}
 export SUSHY_TOOLS_IMAGE=${SUSHY_TOOLS_IMAGE:-"quay.io/metal3-io/sushy-tools"}
 export VBMC_BASE_PORT=${VBMC_BASE_PORT:-"6230"}
-export VBMC_MAX_PORT=$((VBMC_BASE_PORT + NUM_MASTERS + NUM_ARBITERS + NUM_WORKERS + NUM_EXTRA_WORKERS - 1))
+export VBMC_MAX_PORT=$((VBMC_BASE_PORT + NUM_MASTERS + NUM_ARBITERS + NUM_WORKERS + NUM_EXTRA_WORKERS + NUM_ARM_WORKERS + NUM_LANDINGZONE - 1))
 export REDFISH_EMULATOR_IGNORE_BOOT_DEVICE="${REDFISH_EMULATOR_IGNORE_BOOT_DEVICE:-False}"
 
 # Which docker registry image should we use?
@@ -326,12 +346,13 @@ set +x
 export CI_TOKEN=${CI_TOKEN:-}
 set -x
 export CI_SERVER=${CI_SERVER:-api.ci.l2s4.p1.openshiftapps.com}
+export CI_REGISTRY=${CI_REGISTRY:-quay-proxy.ci.openshift.org}
 export PERSONAL_PULL_SECRET=${PERSONAL_PULL_SECRET:-$SCRIPTDIR/pull_secret.json}
 
 # Ensure working dir is always different than script dir. If not, some
 # files may get overriden during deployment process.
-if [ "$(realpath ${WORKING_DIR})" == "$(realpath ${SCRIPTDIR})" ]; then
-  error "WORKING_DIR must not be the same as SCRIPTDIR, i.e. $(realpath ${WORKING_DIR})"
+if [ "$(realpath "${WORKING_DIR}")" == "$(realpath "${SCRIPTDIR}")" ]; then
+  error "WORKING_DIR must not be the same as SCRIPTDIR, i.e. $(realpath "${WORKING_DIR}")"
   error "is used for both. Please change one of them to another directory."
   error "WORKING_DIR will be created automatically if it does not exist."
   exit 1
@@ -371,6 +392,33 @@ if [ ! -f "$IRONIC_IMAGES_DIR/.permissions" ]; then
   touch "$IRONIC_IMAGES_DIR/.permissions"
 fi
 
+# NOTE(dtantsur): dev-scripts uses ipcalc before 01_install_requirements.sh
+# runs, both here and in network.sh.
+if ! command -v ipcalc > /dev/null; then
+    sudo dnf install ipcalc -y \
+        --setopt install_weak_deps=false \
+        --setopt fastestmirror=1
+fi
+
+# NOTE(dtantsur): NetworkManager is very keen on nuking any existing DNS
+# configuration, even if it does not have any configuration itself. Detect and
+# cache ADDN_DNS for later use.
+if [[ -z "${ADDN_DNS}" ]]; then
+    # Current information from resolv.conf takes priority.
+    for addr in $(awk '/nameserver/ { print $2; }' /etc/resolv.conf); do
+        if ! [[ "$(ipcalc --addrspace ${addr})" =~ Loopback ]]; then
+            ADDN_DNS="${addr}"
+            echo "${ADDN_DNS}" > "${WORKING_DIR}/nameserver"
+            break
+        fi
+    done
+
+    # If nothing in resolv.conf, check the cache from a previous run.
+    if [[ -z "${ADDN_DNS}" ]] && [[ -f "${WORKING_DIR}/nameserver" ]]; then
+        ADDN_DNS=$(<"${WORKING_DIR}/nameserver")
+    fi
+fi
+
 # Defaults the variable to enable testing a custom machine-api-operator image
 export TEST_CUSTOM_MAO=${TEST_CUSTOM_MAO:-false}
 
@@ -380,11 +428,12 @@ export ENABLE_BOOTSTRAP_STATIC_IP=${ENABLE_BOOTSTRAP_STATIC_IP:-}
 
 export EXTERNAL_LOADBALANCER=${EXTERNAL_LOADBALANCER:-}
 
-if [ -n "$EXTERNAL_LOADBALANCER" -a -z "$ENABLE_BOOTSTRAP_STATIC_IP" ]; then
+if [ -n "$EXTERNAL_LOADBALANCER" ] && [ -z "$ENABLE_BOOTSTRAP_STATIC_IP" ]; then
   error "EXTERNAL_LOADBALANCER requires ENABLE_BOOTSTRAP_STATIC_IP to be set as well"
   exit 1
 fi
 
+# shellcheck disable=SC1091
 source /etc/os-release
 export DISTRO="${ID}${VERSION_ID%.*}"
 
@@ -400,10 +449,34 @@ if [[ -z ${AGENT_E2E_TEST_SCENARIO:-} ]] && [[ ${NUM_ARBITERS} -eq 0 ]] && [[ ${
   export ENABLE_TWO_NODE_FENCING="true"
 fi
 
+# Controls whether fencing credentials use "hostname" or "macAddress" to identify nodes
+export FENCING_CREDENTIAL_IDENTIFIER=${FENCING_CREDENTIAL_IDENTIFIER:-hostname}
+
+if [[ "${FENCING_CREDENTIAL_IDENTIFIER}" != "hostname" ]] && [[ "${FENCING_CREDENTIAL_IDENTIFIER}" != "macAddress" ]]; then
+  printf "FENCING_CREDENTIAL_IDENTIFIER must be 'hostname' or 'macAddress', got '%s'\n" "${FENCING_CREDENTIAL_IDENTIFIER}"
+  exit 1
+fi
+
 # Only redfish BMC driver is supported for two node fencing
 if [[ "${BMC_DRIVER}" != "redfish" ]] && [[ "${ENABLE_TWO_NODE_FENCING:-}" == "true" ]]; then
-  printf "Only redfish BMC driver is supported for Two Node Fencing deployments: BMC_DRIVER=${BMC_DRIVER}, ENABLE_TWO_NODE_FENCING=${ENABLE_TWO_NODE_FENCING}"
+  printf "Only redfish BMC driver is supported for Two Node Fencing deployments: BMC_DRIVER=%s, ENABLE_TWO_NODE_FENCING=%s" "${BMC_DRIVER}" "${ENABLE_TWO_NODE_FENCING}"
   exit 1
+fi
+
+# Bootstrap-in-Place (BiP) for Single Node OpenShift
+export BOOTSTRAP_IN_PLACE=${BOOTSTRAP_IN_PLACE:-false}
+export SNO_INSTALLATION_DISK=${SNO_INSTALLATION_DISK:-/dev/sda}
+export SNO_BIP_SKIP_DNSMASQ=${SNO_BIP_SKIP_DNSMASQ:-false}
+
+if [[ "${BOOTSTRAP_IN_PLACE}" == "true" ]]; then
+  if [[ ${NUM_MASTERS} -ne 1 ]] || [[ ${NUM_WORKERS} -ne 0 ]]; then
+    echo "BOOTSTRAP_IN_PLACE requires NUM_MASTERS=1 and NUM_WORKERS=0 (SNO configuration)."
+    exit 1
+  fi
+  export MASTER_VCPU=${MASTER_VCPU:-16}
+  export MASTER_DISK=${MASTER_DISK:-120}
+  export MASTER_MEMORY=${MASTER_MEMORY:-32768}
+  export NETWORK_TYPE="OVNKubernetes"
 fi
 
 # Defaults the DISABLE_MULTICAST variable
@@ -415,7 +488,7 @@ export AGENT_WAIT_FOR_INSTALL_COMPLETE=${AGENT_WAIT_FOR_INSTALL_COMPLETE:-true}
 # Agent specific configuration 
 
 function invalidAgentValue() {
-  printf "Found invalid value \"$AGENT_E2E_TEST_SCENARIO\" for AGENT_E2E_TEST_SCENARIO. Supported values: 'COMPACT_IPXX', 'HA_IPXX', 'SNO_IPXX', 'TNA_IPXX', '4CONTROL_IPXX', or '5CONTROL_IPXX', where XX is 'V4', 'V6', or 'V4V6'"
+  printf "Found invalid value \"%s\" for AGENT_E2E_TEST_SCENARIO. Supported values: 'COMPACT_IPXX', 'HA_IPXX', 'SNO_IPXX', 'TNA_IPXX', '4CONTROL_IPXX', or '5CONTROL_IPXX', where XX is 'V4', 'V6', or 'V4V6'" "${AGENT_E2E_TEST_SCENARIO}"
   exit 1
 }
 
@@ -425,7 +498,6 @@ export NETWORKING_MODE=${NETWORKING_MODE:-}
 export AGENT_E2E_TEST_BOOT_MODE=${AGENT_E2E_TEST_BOOT_MODE:-"ISO"}
 export AGENT_CLEANUP_ISO_BUILDER_CACHE_LOCAL_DEV=${AGENT_CLEANUP_ISO_BUILDER_CACHE_LOCAL_DEV:-"false"}
 export AGENT_RENDEZVOUS_NODE_HOSTNAME=${AGENT_RENDEZVOUS_NODE_HOSTNAME:-${CLUSTER_NAME}_master_0}
-export AGENT_OVE_ISO_SIZE=${AGENT_OVE_ISO_SIZE:-70}
 
 # HTTP boot server port used by the agent installer for PXE and minimal ISO
 # Needed to be defined here since it's required also by the shared step 02_configure_host.sh
@@ -441,12 +513,13 @@ export AGENT_OPERATORS=${AGENT_OPERATORS:-""}
 SCENARIO=""
 if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
   IFS='_'
-  read -a arr <<<"$AGENT_E2E_TEST_SCENARIO"
+  read -r -a arr <<<"$AGENT_E2E_TEST_SCENARIO"
   delimiterCount=$(echo "$AGENT_E2E_TEST_SCENARIO" | tr -cd '_' | wc -c)
   unset IFS
 
   SCENARIO=${arr[0]}
-  export IP_STACK=$(echo ${arr[1]##*IP} | tr V v)
+  IP_STACK=$(echo "${arr[1]##*IP}" | tr V v)
+  export IP_STACK
   
   if [[ "$delimiterCount" == "2" ]]; then
     export NETWORKING_MODE=${arr[2]}
@@ -486,25 +559,27 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
           export ARBITER_VCPU=${ARBITER_VCPU:-2}
           export ARBITER_MEMORY=${ARBITER_MEMORY:-8192}
           export ARBITER_DISK=${ARBITER_DISK:-50}
-          export NUM_WORKERS=0
+          export WORKER_DISK=${WORKER_DISK:-100}
+          export NUM_WORKERS=${NUM_WORKERS:-0}
           ;;
       "TNF" )
           export NUM_MASTERS=2
           export MASTER_VCPU=${MASTER_VCPU:-8}
           export MASTER_DISK=${MASTER_DISK:-100}
           export MASTER_MEMORY=${MASTER_MEMORY:-32768}
-          export NUM_WORKERS=0
+          export NUM_WORKERS=${NUM_WORKERS:-0}
+          export WORKER_DISK=${WORKER_DISK:-100}
           export ENABLE_TWO_NODE_FENCING="true"
           ;;
       "HA" )
           export NUM_MASTERS=3
           export MASTER_VCPU=${MASTER_VCPU:-4}
           export MASTER_DISK=${MASTER_DISK:-100}
-          export MASTER_MEMORY=${MASTER_MEMORY:-32768}
+          export MASTER_MEMORY=${MASTER_MEMORY:-24576}
           export NUM_WORKERS=2
           export WORKER_VCPU=${WORKER_VCPU:-4}
           export WORKER_DISK=${WORKER_DISK:-100}
-          export WORKER_MEMORY=${WORKER_MEMORY:-9000}
+          export WORKER_MEMORY=${WORKER_MEMORY:-16384}
           ;;
       "SNO" )
           export NUM_MASTERS=1
@@ -515,11 +590,15 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
           export NETWORK_TYPE="OVNKubernetes"
           export AGENT_PLATFORM_TYPE="${AGENT_PLATFORM_TYPE:-"none"}"
           if [[ "${AGENT_PLATFORM_TYPE}" != "external" ]]  && [[ "${AGENT_PLATFORM_TYPE}" != "none" ]]; then
-            echo "Invalid value ${AGENT_PLATFORM_TYPE},  use 'none' or 'external'."
+            echo "Invalid value ${AGENT_PLATFORM_TYPE}, use 'none' or 'external'."
             exit 1
           fi
           ;;
       "SNOMIN" )
+          if is_lower_version "$OPENSHIFT_VERSION" "4.22"; then
+              echo "SNOMIN is not supported on OCP version lower than 4.22, current version ${OPENSHIFT_VERSION:-\"none provided\"}."
+              return 1
+          fi
           export NUM_MASTERS=1
           export MASTER_VCPU=${MASTER_VCPU:-4}
           export MASTER_DISK=${MASTER_DISK:-100}
@@ -539,8 +618,8 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
   # Increase master vCPU for agent OVE ISO installs or when certain operators like 'mtv' are used,
   # as some operators require more CPUs.
   if [ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ]; then
-    if ((MASTER_VCPU < 9)); then
-      export MASTER_VCPU=9
+    if ((MASTER_VCPU < 10)); then
+      export MASTER_VCPU=10
     fi
     if [ "${SCENARIO}" == "SNO" ]; then
        if ((MASTER_VCPU < 16)); then
@@ -555,10 +634,13 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
     # Increase disk storage requirements for NoRegistryClusterInstall aka agent OVE ISO
     # Large storage size is used to catch any regression related to https://issues.redhat.com/browse/OCPBUGS-76382.
     case "$SCENARIO" in
-      "SNO"|"COMPACT"|"HA" )
+      "SNO"|"COMPACT"|"HA"|"5CONTROL"|"4CONTROL" )
           if ((MASTER_DISK < 300)); then
             export MASTER_DISK=300
           fi
+
+          # The LVM operator is used by default and requires an additional disk
+          export VM_EXTRADISKS=true
         ;;
     esac
   fi
@@ -595,13 +677,63 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
   fi
 fi
 
+# Validate NAT64 configuration. This must run after the agent scenario parsing
+# above, which derives IP_STACK from AGENT_E2E_TEST_SCENARIO; validating earlier
+# would only ever see the default IP_STACK and silently pass for v4/dual-stack
+# agent scenarios.
+if [[ "${ENABLE_NAT64:-false}" == "true" ]]; then
+  if [[ "${IP_STACK:-v6}" != "v6" ]]; then
+    error "ENABLE_NAT64=true requires IP_STACK=v6 (got IP_STACK=${IP_STACK:-v6})"
+    exit 1
+  fi
+  if [[ "${HOST_IP_STACK:-${IP_STACK:-v6}}" != "v4" ]]; then
+    error "ENABLE_NAT64=true requires HOST_IP_STACK=v4 (got HOST_IP_STACK=${HOST_IP_STACK:-${IP_STACK:-v6}})"
+    exit 1
+  fi
+  # The IPv6-only in-cluster Ironic reaches redfish (sushy) over the host's native
+  # IPv6 address, and reaches ipmi (vbmc, IPv4-only) via NAT64 translation of its
+  # IPv4 address (see nat64_fixup_bmc_addresses). Allow redfish, redfish-virtualmedia,
+  # ipmi and mixed; idrac/others are not emulated here, so still reject them.
+  case "${BMC_DRIVER}" in
+    redfish|redfish-virtualmedia|ipmi|mixed) ;;
+    *)
+      error "ENABLE_NAT64=true supports BMC_DRIVER redfish, redfish-virtualmedia, ipmi or mixed, got BMC_DRIVER=${BMC_DRIVER}"
+      exit 1
+      ;;
+  esac
+  # ipmi BMCs are reached through NAT64 by embedding their RFC1918 IPv4 address in
+  # NAT64_PREFIX. RFC 6052 forbids using the well-known prefix 64:ff9b::/96 for
+  # non-global (RFC1918) IPv4, so mixed/ipmi need a ULA prefix. Default one here
+  # (exported before network.sh applies its own 64:ff9b default), and reject an
+  # explicit well-known prefix rather than failing opaquely at BMC registration.
+  if [[ "${BMC_DRIVER}" == "mixed" || "${BMC_DRIVER}" == "ipmi" ]]; then
+    export NAT64_PREFIX=${NAT64_PREFIX:-"fd00:64::/96"}
+    if [[ "${NAT64_PREFIX}" == 64:ff9b::* ]]; then
+      error "ENABLE_NAT64=true with BMC_DRIVER=${BMC_DRIVER} cannot use the well-known NAT64 prefix ${NAT64_PREFIX} to reach the RFC1918 BMC network; set a ULA prefix, e.g. NAT64_PREFIX=fd00:64::/96"
+      exit 1
+    fi
+    # nat64_embed_v4 embeds the BMC's IPv4 in the last 32 bits, which is only the
+    # correct RFC 6052 layout for a /96 whose text ends in "::". Reject anything
+    # else here rather than silently producing an unreachable BMC address.
+    if [[ ! "${NAT64_PREFIX}" =~ ::/96$ ]]; then
+      error "ENABLE_NAT64=true with BMC_DRIVER=${BMC_DRIVER} requires a /96 NAT64_PREFIX ending in '::' (e.g. fd00:64::/96) to embed the ipmi BMC IPv4 address, got NAT64_PREFIX=${NAT64_PREFIX}"
+      exit 1
+    fi
+  fi
+  # NAT64 provides external registry access, so image mirroring is skipped and no
+  # local registry is created. Default MIRROR_IMAGES to false here (before the
+  # registry-override decision later in this file) so the installer is not pointed
+  # at a registry that was never stood up.
+  export MIRROR_IMAGES=${MIRROR_IMAGES:-false}
+fi
+
 if [[ ! -z ${AGENT_E2E_TEST_BOOT_MODE} ]]; then
   case "$AGENT_E2E_TEST_BOOT_MODE" in
     "ISO" | "PXE" | "DISKIMAGE" | "ISCSI"| "ISO_NO_REGISTRY")
       # Valid value
       ;;
     *)
-      printf "Found invalid value \"$AGENT_E2E_TEST_BOOT_MODE\" for AGENT_E2E_TEST_BOOT_MODE. Supported values: ISO (default), PXE, DISKIMAGE, ISCSI, or ISO_NO_REGISTRY."
+      printf "Found invalid value \"%s\" for AGENT_E2E_TEST_BOOT_MODE. Supported values: ISO (default), PXE, DISKIMAGE, ISCSI, or ISO_NO_REGISTRY." "$AGENT_E2E_TEST_BOOT_MODE"
       exit 1
       ;;
   esac
@@ -638,7 +770,7 @@ if [[ "${MIRROR_IMAGES,,}" != "false" ]] && [[ "${MIRROR_IMAGES,,}" == "true" ||
            export OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}/${LOCAL_IMAGE_URL_SUFFIX}:${OPENSHIFT_RELEASE_TAG}"
        fi
    else
-       # 04_setup_ironic requires tag to be 'latest'
+       # prepare_images.sh requires tag to be 'latest'
        export OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}/${LOCAL_IMAGE_URL_SUFFIX}:latest"
    fi
 fi
@@ -672,3 +804,15 @@ if [ "${OPENSHIFT_CI}" == true ] ; then
 fi
 
 export ENABLE_CAPI_E2E=${ENABLE_CAPI_E2E:-}
+
+# Optional LLDP top-of-rack switch emulation on the libvirt tap devices
+# (see config_example.sh)
+export ENABLE_LLDP_TOR=${ENABLE_LLDP_TOR:-}
+export LLDP_TOR_SYSTEM_NAME=${LLDP_TOR_SYSTEM_NAME:-lldp-switch}
+
+# Optional top-of-rack BGP speaker on the baremetal network
+# (see config_example.sh)
+export ENABLE_BGP_TOR=${ENABLE_BGP_TOR:-}
+export BGP_TOR_ASN=${BGP_TOR_ASN:-64513}
+export BGP_CLUSTER_ASN=${BGP_CLUSTER_ASN:-64512}
+export BGP_TOR_IMAGE=${BGP_TOR_IMAGE:-quay.io/frrouting/frr:9.1.0}

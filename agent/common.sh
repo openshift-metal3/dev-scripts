@@ -15,12 +15,58 @@ export AGENT_ROOT_DEVICE_HINTS=${AGENT_ROOT_DEVICE_HINTS:-""}
 export AGENT_BM_HOSTS_IN_INSTALL_CONFIG=${AGENT_BM_HOSTS_IN_INSTALL_CONFIG:-"false"}
 
 export AGENT_MINIMAL_ISO=${AGENT_MINIMAL_ISO:-"false"}
+# OVE ISO build method: "script" uses build-ove-image.sh, "container" uses Dockerfile-based build
+export AGENT_ISO_NO_REGISTRY_BUILD_METHOD=${AGENT_ISO_NO_REGISTRY_BUILD_METHOD:-"script"}
+
+# Optional: use a pre-built OVE ISO instead of building one locally (ISO_NO_REGISTRY mode).
+# When set, the ISO build (create_agent_iso_no_registry) is skipped and the ISO is obtained
+# from this source. Accepts one of:
+#   - a quay.io/redhat-user-workloads/... container image ref (ISO extracted from the image)
+#   - a local path/filename to an already-downloaded ISO
+# Direct https downloads (mirror.openshift.com / Red Hat content-gateway) are not supported
+# because they require Red Hat SSO authentication; download those ISOs separately and pass
+# the resulting local file path here.
+export AGENT_OVE_ISO_SOURCE=${AGENT_OVE_ISO_SOURCE:-""}
 
 export BOND_CONFIG=${BOND_CONFIG:-"none"}
 
 export ISCSI_NETWORK="iscsi"
+export ISCSI_INITIATOR_BASE="iqn.2024-01.ostest.test.metalkube.org"
 export ISCSI_NETWORK_SUBNET=${ISCSI_NETWORK_SUBNET:-"192.168.145"}
 export ISCSI_DEVICE_NAME=${ISCSI_DEVICE_NAME:-"/dev/sdb"}
+
+# Deterministic MAC for a node's iSCSI NIC. The NIC is only attached to the domain in
+# 06_agent_create_cluster.sh, after agent-config.yaml has been rendered, so libvirt's
+# generated MAC is not known in time to describe the NIC in the static networkConfig.
+# Both places derive it from here instead.
+function iscsi_nic_mac() {
+    local node_type=${1}
+    local node_num=${2}
+    local base
+    case "${node_type}" in
+        master)  base=0 ;;
+        arbiter) base=64 ;;
+        worker)  base=128 ;;
+        *)       base=192 ;;
+    esac
+    printf '52:54:00:91:45:%02x' $((base + node_num))
+}
+
+# Reserved address of a node's iSCSI NIC, on the iscsi network. Used both for the DHCP
+# reservation that iPXE (and so iBFT) gets, and for the networkConfig of the installed
+# system, so the NIC keeps the address it booted with.
+function iscsi_nic_ip() {
+    local node_type=${1}
+    local node_num=${2}
+    local offset
+    case "${node_type}" in
+        master)  offset=0 ;;
+        arbiter) offset=${NUM_MASTERS} ;;
+        worker)  offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0})) ;;
+        *)       offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+    esac
+    echo "${ISCSI_NETWORK_SUBNET}.$((20 + offset + node_num))"
+}
 
 # For OVE CI jobs, this config var may be provided directly as a dependency by the test.
 # If set, it will be used by the build_ove_iso_script. Such feature will be mainly used
@@ -46,16 +92,20 @@ export EXTRA_MANIFESTS_PATH="${OCP_DIR}/openshift"
 #    in install-config.yaml, OR
 # 3. ISCSI, to contain the iPXE file needed for iSCSI booting
 export BOOT_SERVER_DIR=${WORKING_DIR}/boot-artifacts
-export PXE_BOOT_FILE=agent.x86_64.ipxe
-export BOOT_SERVER_URL=http://$(wrap_if_ipv6 ${PROVISIONING_HOST_EXTERNAL_IP}):${AGENT_BOOT_SERVER_PORT}
+export PXE_BOOT_FILE=agent.$(uname -m).ipxe
+# FIXME:  agent/common.sh is sourced without network.sh
+# wrap_if_ipv6 and PROVISIONING_HOST_EXTERNAL_IP are undefined
+# errors masked by export which returns true
+# shellcheck disable=SC2155,SC2086
+export BOOT_SERVER_URL=http://$(wrap_if_ipv6 ${PROVISIONING_HOST_EXTERNAL_IP:-}):${AGENT_BOOT_SERVER_PORT}
 
 # Configure the instances for PXE booting
 function agent_pxe_boot() {
     for (( n=0; n<${2}; n++ ))
       do
           name=${CLUSTER_NAME}_${1}_${n}
-          sudo virt-xml ${name} --edit target=sda --disk="boot_order=1"
-          sudo virt-xml ${name} --edit source=${BAREMETAL_NETWORK_NAME} --network="boot_order=2" --start
+          sudo virt-xml "${name}" --edit target=sda --disk="boot_order=1"
+          sudo virt-xml "${name}" --edit source="${BAREMETAL_NETWORK_NAME}" --network="boot_order=2" --start
       done
 }
 
@@ -65,10 +115,11 @@ function getReleaseImage() {
         releaseImage="${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE}"
     # If not installing from src, let's use the current version from the binary
     elif [ -z "$KNI_INSTALL_FROM_GIT" ]; then
-      local openshift_install="$(realpath "${OCP_DIR}/openshift-install")"
-      releaseImage=$("${openshift_install}" --dir="${OCP_DIR}" version | grep "release image" | cut -d " " -f 3)      
+      local openshift_install
+      openshift_install="$(realpath "${OCP_DIR}/openshift-install")"
+      releaseImage=$("${openshift_install}" --dir="${OCP_DIR}" version | grep "release image" | cut -d " " -f 3)
     fi
-    echo ${releaseImage}
+    echo "${releaseImage}"
 }
 
 # External load balancer configuration.
@@ -92,16 +143,60 @@ if [ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ] ; then
     fi
 fi
 
+# Static IP assignment for the 'static_ip' agent TUI test case.
+# The rendezvous node (first master) is assigned .80 and each subsequent node
+# increments by one, ordered masters, then workers, then arbiters.
+export AGENT_STATIC_IP_PREFIX="192.168.111"
+export AGENT_STATIC_IP_BASE=80
+
+# staticIPForNode <node_type> <index> - echo the static IP assigned to a node.
+function staticIPForNode() {
+    local node_type=$1
+    local index=$2
+    local offset=0
+    case "${node_type}" in
+        master) offset=0 ;;
+        worker) offset=${NUM_MASTERS} ;;
+        arbiter) offset=$(( NUM_MASTERS + NUM_WORKERS )) ;;
+    esac
+    echo "${AGENT_STATIC_IP_PREFIX}.$(( AGENT_STATIC_IP_BASE + offset + index ))"
+}
+
 function getRendezvousIP() {
-    node_zero_mac_address=$(sudo virsh domiflist ${AGENT_RENDEZVOUS_NODE_HOSTNAME} | awk '$3 == "ostestbm" {print $5}')
-    rendezvousIP=$(ip neigh | grep $node_zero_mac_address | awk '{print $1}')
-    echo $rendezvousIP
+    # For the 'static_ip' test case the rendezvous node is assigned a known
+    # static IP via the agent TUI, so return that directly.
+    if [[ "${AGENT_TEST_CASES:-}" =~ "static_ip" ]]; then
+        staticIPForNode master 0
+        return
+    fi
+    if [[ "${NODES_PLATFORM}" == "baremetal" ]]; then
+        echo "${AGENT_BAREMETAL_IPS%%,*}"
+        return
+    fi
+    node_zero_mac_address=$(sudo virsh domiflist "${AGENT_RENDEZVOUS_NODE_HOSTNAME}" | awk '$3 == "ostestbm" {print $5}')
+    # ip neigh can return multiple addresses (IPv4, link-local IPv6, global IPv6)
+    # on separate lines. Filter to a single appropriate address.
+    rendezvousIP=$(ip neigh | grep "$node_zero_mac_address" | awk '{print $1}')
+    if [[ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ]]; then
+        if [[ "${IP_STACK}" == "v6" ]]; then
+            # IPv6-only: filter out link-local addresses and get global/ULA IPv6
+	    rendezvousIP=$(echo "$rendezvousIP" | tr ' ' '\n' | grep -vE '^fe[89ab][0-9a-f]:' | head -n1)
+        elif [[ "${IP_STACK}" == "v4v6" || "${IP_STACK}" == "v6v4" ]]; then
+            # Dualstack: prefer the IPv4 address
+            rendezvousIP=$(echo "$rendezvousIP" | grep -E '^[0-9]+\.' | head -n1)
+        fi
+    fi
+    echo "$rendezvousIP" | head -n1 | awk '{print $1}'
 }
 
 function getAgentISOBuilderImage() {
-    full_ocp_version=$(skopeo inspect --authfile $PULL_SECRET_FILE docker://$OPENSHIFT_RELEASE_IMAGE | jq -r '.Labels["io.openshift.release"]')
+    full_ocp_version=$(skopeo inspect --authfile "$PULL_SECRET_FILE" "docker://$OPENSHIFT_RELEASE_IMAGE" | jq -r '.Labels["io.openshift.release"]')
     major_minor_patch_version=$(echo "\"$full_ocp_version\"" | jq -r 'split("-")[0]')
-    major_minor_version=$(echo $major_minor_patch_version | cut -d'.' -f1,2 )
-    agent_iso_builder_image="registry.ci.openshift.org/ocp/${major_minor_version}:agent-iso-builder"
-    echo ${agent_iso_builder_image}
+    major_minor_version=$(echo "$major_minor_patch_version" | cut -d'.' -f1,2 )
+    agent_iso_builder_image="quay-proxy.ci.openshift.org/openshift/ci:ocp_${major_minor_version}_agent-iso-builder"
+    echo "${agent_iso_builder_image}"
+}
+
+function get_repo_overrides() {
+    env | grep '_LOCAL_REPO=' | grep -o '^[^=]*' || true
 }

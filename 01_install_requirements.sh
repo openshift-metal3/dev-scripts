@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -ex
+set -euxo pipefail
 
 
 source logging.sh
@@ -10,16 +10,16 @@ source validation.sh
 
 early_deploy_validation true
 
-if [ -z "${METAL3_DEV_ENV}" ]; then
+if [ -z "${METAL3_DEV_ENV:-}" ]; then
   export REPO_PATH=${WORKING_DIR}
   sync_repo_and_patch metal3-dev-env https://github.com/metal3-io/metal3-dev-env.git
-  pushd ${METAL3_DEV_ENV_PATH}
+  pushd "${METAL3_DEV_ENV_PATH}"
   # Pin to a specific metal3-dev-env commit to ensure we catch breaking
   # changes before they're used by everyone and CI.
   # TODO -- come up with a plan for continuously updating this
   # Note we only do this in the case where METAL3_DEV_ENV is
   # unset, to enable developer testing of local checkouts
-  git reset f5c0b859717e71c35701905161caa6e65221b3fb --hard
+  git reset 7076f07624cdfba990f83bea24f749b37e3baad7 --hard
 
   # Ansible 9+ requires Python 3.10+, but CentOS Stream 9 ships Python 3.9.
   # Patch metal3-dev-env to use Ansible 8.x on centos9/rhel9.
@@ -101,15 +101,30 @@ case $DISTRO in
       if sudo subscription-manager identity > /dev/null 2>&1; then
 	# NOTE(elfosardo): a valid RHEL subscription is needed to be able to
 	# enable the CRB repository
-	sudo subscription-manager repos --enable codeready-builder-for-rhel-9-$(arch)-rpms
+	sudo subscription-manager repos --enable "codeready-builder-for-rhel-9-$(arch)-rpms"
       fi
       sudo dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm
     fi
     sudo ln -s /usr/bin/python3 /usr/bin/python || true
     PYTHON_DEVEL="python3-devel"
     ;;
+  "rhel10"|"centos10")
+    sudo dnf -y install python3-pip
+    if [[ $DISTRO == "centos10" ]]; then
+      sudo dnf config-manager --set-enabled crb
+      sudo dnf -y install epel-release
+    elif [[ $DISTRO == "rhel10" ]]; then
+      if sudo subscription-manager identity > /dev/null 2>&1; then
+        sudo subscription-manager repos --enable "codeready-builder-for-rhel-10-$(arch)-rpms" || true
+      fi
+      # EPEL provides tayga (needed for NAT64); mirror the EL9 rhel handling.
+      sudo dnf -y install https://dl.fedoraproject.org/pub/epel/epel-release-latest-10.noarch.rpm
+    fi
+    sudo ln -s /usr/bin/python3 /usr/bin/python || true
+    PYTHON_DEVEL="python3-devel"
+    ;;
   *)
-    echo -n "CentOS 9 or RHEL 9 required (el8 is no longer supported due to glibc requirements)"
+    echo -n "CentOS 9+, RHEL 9+, or compatible required (el8 is no longer supported due to glibc requirements)"
     exit 1
     ;;
 esac
@@ -118,7 +133,7 @@ esac
 # for CentOS/RHEL so we have to install from pip. We do not want to
 # overwrite an existing installation of the golang version, though,
 # so check if we have a yq before installing.
-if ! which yq 2>&1 >/dev/null; then
+if ! which yq >/dev/null 2>&1; then
     sudo python -m pip install 'yq>=3,<4'
 else
     echo "Using yq from $(which yq)"
@@ -153,7 +168,7 @@ GO_CHECKSUM="$(
 )"
 
 if [ -z "$GO_CHECKSUM" ]; then
-  echo "Error: Could not find checksum for $VERSION ($OS/$ARCH)" >&2
+  echo "Error: Could not find checksum for $VERSION ($OS/$GOARCH)" >&2
 else
   echo "Checksum: $GO_CHECKSUM"
 fi
@@ -164,7 +179,7 @@ sudo python -m pip install netaddr lxml
 
 sudo python -m pip install ansible=="${ANSIBLE_VERSION}"
 
-pushd ${METAL3_DEV_ENV_PATH}
+pushd "${METAL3_DEV_ENV_PATH}"
 ansible-galaxy install -r vm-setup/requirements.yml
 # Let's temporarily pin these collections to the latest compatible with ansible-2.15
 #ansible-galaxy collection install --upgrade ansible.netcommon ansible.posix ansible.utils community.general
@@ -180,18 +195,31 @@ ANSIBLE_FORCE_COLOR=true ansible-playbook \
   -b -vvv vm-setup/install-package-playbook.yml
 popd
 
-if [ -n "${KNI_INSTALL_FROM_GIT}" ]; then
+if [ -n "${KNI_INSTALL_FROM_GIT:-}" ]; then
     # zip is required for building the installer from source
     sudo dnf -y install zip
 fi
 
 # Install nfs for persistent volumes
-if [ "${PERSISTENT_IMAGEREG}" == true ] ; then
+if [ "${PERSISTENT_IMAGEREG:-}" == true ] ; then
     sudo dnf -y install nfs-utils
 fi
 
-if [[ "${NODES_PLATFORM}" == "baremetal" ]] ; then
+if [[ "${NODES_PLATFORM:-}" == "baremetal" ]] ; then
     sudo dnf -y install ipmitool
+fi
+
+# Install NAT64 dependencies if enabled
+if [[ "${ENABLE_NAT64:-false}" == "true" ]]; then
+    echo "Installing NAT64 dependencies (TAYGA, unbound)..."
+    # TAYGA provides the NAT64 translation; unbound provides DNS64 synthesis.
+    # unbound is used rather than CoreDNS because its built-in dns64 module
+    # reliably synthesizes AAAA records (the CoreDNS dns64 plugin build did not).
+    sudo dnf -y install tayga unbound
+    # We run our own DNS64 unbound instance on a dedicated port; make sure the
+    # stock unbound.service does not also grab port 53 and clash with the host
+    # NetworkManager resolver.
+    sudo systemctl disable --now unbound.service 2>/dev/null || true
 fi
 
 retry_with_timeout 5 60 "curl -L $OPENSHIFT_CLIENT_TOOLS_URL | sudo tar -U -C /usr/local/bin -xzf -"

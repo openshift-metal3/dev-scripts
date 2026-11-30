@@ -11,7 +11,7 @@ function get_arch() {
 	    ARCH="amd64"
         fi
     fi
-    echo $ARCH
+    echo "$ARCH"
 }
 
 function extract_command() {
@@ -47,7 +47,8 @@ function extract_command() {
 
     _tmpfiles="$_tmpfiles $extract_dir"
 
-    mv "${extract_dir}/${cmd}" "${outdir}"
+    mkdir -p "${outdir}"
+    mv "${extract_dir}/${cmd}" "${outdir}/"
 }
 
 # Let's always grab the `oc` from the release we're using.
@@ -76,20 +77,10 @@ function extract_rhcos_json() {
 }
 
 function baremetal_network_configuration() {
-  if [[ "$(openshift_version $OCP_DIR)" == "4.3" ]]; then
-    return
-  fi
-
   if [[ "$PROVISIONING_NETWORK_PROFILE" == "Disabled" ]]; then
 cat <<EOF
     provisioningNetwork: "${PROVISIONING_NETWORK_PROFILE}"
 EOF
-    if printf '%s\n4.6\n' "$(openshift_version)" | sort -V -C; then
-cat <<EOF
-    provisioningHostIP: "${CLUSTER_PROVISIONING_IP}"
-    bootstrapProvisioningIP: "${BOOTSTRAP_PROVISIONING_IP}"
-EOF
-    fi
   else
 cat <<EOF
     provisioningBridge: ${PROVISIONING_NETWORK_NAME}
@@ -100,9 +91,10 @@ EOF
 
   if [ -n "${ENABLE_BOOTSTRAP_STATIC_IP}" ]; then
     if [[ "${IP_STACK}" = "v6" || "${IP_STACK}" = "v6v4" ]]; then
-      BOOTSTRAP_IP=$(nth_ip $EXTERNAL_SUBNET_V6 $((idx + 9)))
+      BOOTSTRAP_IP=$(nth_ip "$EXTERNAL_SUBNET_V6" 9)
     else
-      BOOTSTRAP_IP=$(nth_ip $EXTERNAL_SUBNET_V4 $((idx + 9)))
+      # shellcheck disable=SC2153
+      BOOTSTRAP_IP=$(nth_ip "$EXTERNAL_SUBNET_V4" 9)
     fi
 cat <<EOF
     bootstrapExternalStaticIP: "${BOOTSTRAP_IP}"
@@ -116,17 +108,8 @@ EOF
   fi
 }
 
-function dnsvip() {
-  # dnsVIP was removed from 4.5
-  if printf '%s\n4.4\n' "$(openshift_version)" | sort -V -C; then
-cat <<EOF
-    dnsVIP: ${DNS_VIP}
-EOF
-  fi
-}
-
 function external_mac() {
-  if [ -n "$EXTERNAL_BOOTSTRAP_MAC" ] ; then
+  if [ -n "${EXTERNAL_BOOTSTRAP_MAC:-}" ] ; then
 cat <<EOF
     externalMACAddress: $EXTERNAL_BOOTSTRAP_MAC
 EOF
@@ -170,6 +153,7 @@ function setVIPs() {
             renderVIPs "apiVIPs:" "${API_VIPS}"
         else
             # OCP version is older as 4.12 and does not support the new VIPs fields
+            # shellcheck disable=SC2295
             echo "    apiVIP: ${API_VIPS%${VIPS_SEPARATOR}*}"
         fi
     ;;
@@ -179,6 +163,7 @@ function setVIPs() {
             renderVIPs "ingressVIPs:" "${INGRESS_VIPS}"
         else
             # OCP version is older as 4.12 and does not support the new VIPs fields
+            # shellcheck disable=SC2295
             echo "    ingressVIP: ${INGRESS_VIPS%${VIPS_SEPARATOR}*}"
         fi
     ;;
@@ -194,8 +179,45 @@ EOF
     fi
 }
 
+function bgp_vip_config() {
+    if [[ "${BGP_VIP_MANAGEMENT:-false}" == "true" ]]; then
+        local peer_address peer_address_v6
+        peer_address="${BGP_VIP_PEER_ADDRESS:-$(nth_ip "${EXTERNAL_SUBNET_V4}" 1)}"
+        # Set every optional peer field so e2e exercises the full
+        # rendering path (dead fields and format bugs are invisible on
+        # the defaults-only happy path). The ToR side is configured to
+        # match by bgp/configure_bgp_tor.sh; the verify CI step asserts
+        # the negotiated timers and BFD state at the ToR.
+        local peer_options
+        peer_options="        port: 179
+        holdTimeSeconds: ${BGP_VIP_HOLD_TIME_SECONDS:-90}
+        keepaliveTimeSeconds: ${BGP_VIP_KEEPALIVE_TIME_SECONDS:-30}
+        password: \"${BGP_VIP_PASSWORD:-dev-scripts-bgp}\"
+        failureDetection: BFD
+        peerReachability: MultiHop"
+cat <<EOF
+    bgpVIPConfig:
+      localASN: ${BGP_CLUSTER_ASN:-64512}
+      peers:
+      - peerAddress: ${peer_address}
+        peerASN: ${BGP_TOR_ASN:-64513}
+${peer_options}
+EOF
+        # dual-stack: peer with the ToR over IPv6 as well, so the
+        # secondary-family VIPs have a same-family BGP session
+        if [[ -n "${EXTERNAL_SUBNET_V6:-}" ]]; then
+            peer_address_v6="${BGP_VIP_PEER_ADDRESS_V6:-$(nth_ip "${EXTERNAL_SUBNET_V6}" 1)}"
+cat <<EOF
+      - peerAddress: ${peer_address_v6}
+        peerASN: ${BGP_TOR_ASN:-64513}
+${peer_options}
+EOF
+        fi
+    fi
+}
+
 function featureSet() {
-    if [[ -n "$FEATURE_SET" ]]; then
+    if [[ -n "${FEATURE_SET:-}" ]]; then
 cat <<EOF
 featureSet: "$FEATURE_SET"
 EOF
@@ -203,7 +225,7 @@ EOF
 }
 
 function featureGates() {
-    if [[ -n "$FEATURE_GATES" ]]; then
+    if [[ -n "${FEATURE_GATES:-}" ]]; then
 cat <<EOF
 featureGates:
 EOF
@@ -215,15 +237,23 @@ EOF
     fi
 }
 
+function osImageStream() {
+    if [[ -n "${OS_IMAGE_STREAM:-}" ]]; then
+cat <<EOF
+osImageStream: "$OS_IMAGE_STREAM"
+EOF
+    fi
+}
+
 function capabilities_stanza() {
-    if [[ -n "$BASELINE_CAPABILITY_SET" ]]; then
+    if [[ -n "${BASELINE_CAPABILITY_SET:-}" ]]; then
 cat <<EOF
 capabilities:
   baselineCapabilitySet: "$BASELINE_CAPABILITY_SET"
 EOF
     fi
 
-    if [[ -n "$BASELINE_CAPABILITY_SET" ]] && [[ -n "$ADDITIONAL_CAPABILITIES" ]]; then
+    if [[ -n "${BASELINE_CAPABILITY_SET:-}" ]] && [[ -n "${ADDITIONAL_CAPABILITIES:-}" ]]; then
 cat << EOF
   additionalEnabledCapabilities:
 EOF
@@ -234,7 +264,7 @@ cat << EOF
 EOF
       done
 
-    elif [[ -n "$ADDITIONAL_CAPABILITIES" ]] && [[ -z "$BASELINE_CAPABILITY_SET" ]]; then
+    elif [[ -n "${ADDITIONAL_CAPABILITIES:-}" ]] && [[ -z "${BASELINE_CAPABILITY_SET:-}" ]]; then
       echo "Additional capabilities is set to: $ADDITIONAL_CAPABILITIES, but no desired BASELINE_CAPABILITY_SET is set"
       exit 1
     fi
@@ -255,7 +285,7 @@ EOF
 }
 
 function workload_partitioning() {
-  if [[ -n "${ENABLE_WORKLOAD_PARTITIONING}" ]]; then
+  if [[ -n "${ENABLE_WORKLOAD_PARTITIONING:-}" ]]; then
 cat <<EOF
 cpuPartitioningMode: AllNodes
 EOF
@@ -265,13 +295,13 @@ EOF
 function libvirturi() {
     if [[ "$REMOTE_LIBVIRT" -ne 0 ]]; then
 cat <<EOF
-    libvirtURI: qemu+ssh://${PROVISIONING_HOST_USER}@$(wrap_if_ipv6 ${PROVISIONING_HOST_IP})/system
+    libvirtURI: qemu+ssh://${PROVISIONING_HOST_USER}@$(wrap_if_ipv6 "${PROVISIONING_HOST_IP}")/system
 EOF
     fi
 }
 
 function additional_trust_bundle() {
-  if [[ ! -z "$ADDITIONAL_TRUST_BUNDLE" ]]; then
+  if [[ ! -z "${ADDITIONAL_TRUST_BUNDLE:-}" ]]; then
     if [[ -z "${MIRROR_IMAGES}" || "${MIRROR_IMAGES,,}" != "false" ]] && [[ -z "${ENABLE_LOCAL_REGISTRY}" ]]; then
       echo "additionalTrustBundle: |"
     fi
@@ -340,10 +370,11 @@ function override_openshift_sdn_deprecation() {
   [[ "${ORIG_NETWORK_TYPE}" = "OpenShiftSDN" ]] && openshift_sdn_deprecated
 }
 
-function cluster_os_image() {
-  if is_lower_version $(openshift_version) 4.10; then
+function bootstrap_in_place_config() {
+  if [[ "${BOOTSTRAP_IN_PLACE:-false}" == "true" ]]; then
 cat <<EOF
-    clusterOSImage: http://$(wrap_if_ipv6 $MIRROR_IP)/images/${MACHINE_OS_IMAGE_NAME}?sha256=${MACHINE_OS_IMAGE_SHA256}
+bootstrapInPlace:
+  installationDisk: ${SNO_INSTALLATION_DISK}
 EOF
   fi
 }
@@ -394,54 +425,65 @@ controlPlane:
   name: master
   replicas: ${NUM_MASTERS}
   architecture: $(get_arch install_config)
-  platform:
-    baremetal: {}
+$([ "${BOOTSTRAP_IN_PLACE:-false}" != "true" ] && echo '  platform:
+    baremetal: {}')
 $(node_map_to_install_config_fencing_credentials)
 $(arbiter_stanza)
 $(featureSet)
 $(featureGates)
+$(osImageStream)
 $(capabilities_stanza)
+$(bootstrap_in_place_config)
+EOF
+
+  if [[ "${BOOTSTRAP_IN_PLACE:-false}" == "true" ]]; then
+    cat >> "${outdir}/install-config.yaml" << EOF
+platform:
+  none: {}
+EOF
+  else
+    cat >> "${outdir}/install-config.yaml" << EOF
 platform:
   baremetal:
 $(libvirturi)
 $(baremetal_network_configuration)
     externalBridge: ${BAREMETAL_NETWORK_NAME}
 $(external_mac)
-    bootstrapOSImage: http://$(wrap_if_ipv6 $MIRROR_IP)/images/${MACHINE_OS_BOOTSTRAP_IMAGE_NAME}?sha256=${MACHINE_OS_BOOTSTRAP_IMAGE_UNCOMPRESSED_SHA256}
-$(cluster_os_image)
+    bootstrapOSImage: http://$(wrap_if_ipv6 "$MIRROR_IP")/images/${MACHINE_OS_BOOTSTRAP_IMAGE_NAME}?sha256=${MACHINE_OS_BOOTSTRAP_IMAGE_UNCOMPRESSED_SHA256}
 $(setVIPs apivips)
 $(setVIPs ingressvips)
-$(dnsvip)
 $(loadbalancer_type)
+$(bgp_vip_config)
     hosts:
 EOF
 
-  if [ -z "${HOSTS_SWAP_DEFINITION:-}" ]; then
-    cat >> "${outdir}/install-config.yaml" << EOF
-$(node_map_to_install_config_hosts $NUM_MASTERS 0 master)
-$(node_map_to_install_config_hosts $NUM_ARBITERS $NUM_MASTERS arbiter)
-$(node_map_to_install_config_hosts $NUM_WORKERS $(( NUM_MASTERS + NUM_ARBITERS )) worker)
+    if [ -z "${HOSTS_SWAP_DEFINITION:-}" ]; then
+      cat >> "${outdir}/install-config.yaml" << EOF
+$(node_map_to_install_config_hosts "$NUM_MASTERS" 0 master)
+$(node_map_to_install_config_hosts "$NUM_ARBITERS" "$NUM_MASTERS" arbiter)
+$(node_map_to_install_config_hosts "$NUM_WORKERS" $(( NUM_MASTERS + NUM_ARBITERS )) worker)
 EOF
-  else
-    cat >> "${outdir}/install-config.yaml" << EOF
-$(node_map_to_install_config_hosts $NUM_WORKERS $(( NUM_MASTERS + NUM_ARBITERS )) worker)
-$(node_map_to_install_config_hosts $NUM_ARBITERS $NUM_MASTERS arbiter)
-$(node_map_to_install_config_hosts $NUM_MASTERS 0 master)
+    else
+      cat >> "${outdir}/install-config.yaml" << EOF
+$(node_map_to_install_config_hosts "$NUM_WORKERS" $(( NUM_MASTERS + NUM_ARBITERS )) worker)
+$(node_map_to_install_config_hosts "$NUM_ARBITERS" "$NUM_MASTERS" arbiter)
+$(node_map_to_install_config_hosts "$NUM_MASTERS" 0 master)
 EOF
-  fi
+    fi
 
-  if ! is_lower_version "$(openshift_version $OCP_DIR)" "4.22"; then
-    cat >> "${outdir}/install-config.yaml" << EOF
+    if ! is_lower_version "$(openshift_version "$OCP_DIR")" "4.22"; then
+      cat >> "${outdir}/install-config.yaml" << EOF
     bmcVerifyCA: |
 $(sudo sed 's/^/      /' "${WORKING_DIR}/virtualbmc/sushy-tools/cert.pem")
 EOF
+    fi
   fi
 
     cat >> "${outdir}/install-config.yaml" << EOF
 $(image_mirror_config)
 $(additional_trust_bundle)
 pullSecret: |
-  $(jq -c . $install_config_pull_secret)
+  $(jq -c . "$install_config_pull_secret")
 sshKey: |
   ${SSH_PUB_KEY}
 fips: ${FIPS_MODE:-false}
@@ -475,12 +517,12 @@ function generate_ocp_host_manifest() {
     rm -f "${outdir}/extras/*"
 
     worker_index=0
-    jq --raw-output '.[] | .name + " " + .ports[0].address + " " + .driver_info.username + " " + .driver_info.password + " " + .driver_info.address + " " + .driver_info.redfish_verify_ca + " " + .properties.cpu_arch' $host_input \
-       | while read name mac username password address verify_ca architecture; do
+    jq --raw-output '.[] | .name + " " + .ports[0].address + " " + .driver_info.username + " " + .driver_info.password + " " + .driver_info.address + " " + .driver_info.redfish_verify_ca + " " + .properties.cpu_arch' "$host_input" \
+       | while read -r name mac username password address verify_ca architecture; do
 
         encoded_username=$(echo -n "$username" | base64)
         encoded_password=$(echo -n "$password" | base64)
-        if is_lower_version "$(openshift_version $OCP_DIR)" "4.22"; then
+        if is_lower_version "$(openshift_version "$OCP_DIR")" "4.22"; then
           # Heads up, "verify_ca" in ironic driver config, and "disableCertificateVerification" in BMH have opposite meaning
           disableCertificateVerification=$([ "$verify_ca" = "False" ] && echo "true" || echo "false")
         else

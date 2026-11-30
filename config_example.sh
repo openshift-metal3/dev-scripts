@@ -13,10 +13,16 @@ export CI_TOKEN=''
 set -x
 
 # CI_SERVER -
-# When testing e.g cluster-bot builds, you must change CI_TOKEN to one
-# from a different cluster, in which case this should be updated
+# API server of the CI cluster used to authenticate and obtain
+# registry credentials. Default: api.ci.l2s4.p1.openshiftapps.com
 #
 #export CI_SERVER=api.ci.l2s4.p1.openshiftapps.com
+
+# CI_REGISTRY -
+# The CI image registry. Default: quay-proxy.ci.openshift.org
+# To use the old integrated registry:
+#
+#export CI_REGISTRY=registry.ci.openshift.org
 
 # OPENSHIFT_CI
 # This variable is intended to indicate that dev-scripts is running in a CI environment,
@@ -44,10 +50,10 @@ set -x
 # OPENSHIFT_RELEASE_STREAM -
 # Select a different release stream from which to pull the latest image, if the
 # image name is not specified.
-# Default: 4.22
+# Default: 5.1
 # NOTE: Do not use for arm64, instead override OPENSHIFT_RELEASE_IMAGE
 #
-#export OPENSHIFT_RELEASE_STREAM=4.22
+#export OPENSHIFT_RELEASE_STREAM=5.1
 
 # OPENSHIFT_RELEASE_TYPE -
 # Select a different release type from which to pull the latest image.
@@ -221,6 +227,52 @@ set -x
 # metallb container location (optional)
 #export METALLB_IMAGE_BASE=
 #export METALLB_IMAGE_TAG=
+
+# ENABLE_BGP_TOR -
+# Deploy an FRR container on the host network acting as a top-of-rack BGP
+# speaker for the baremetal network. Cluster nodes can peer with it (e.g.
+# BGP-based VIP management, enhancement 1982) via dynamic neighbors; routes
+# learned from the cluster are installed on the host, so VIPs advertised
+# over BGP are reachable from the hypervisor.
+# The speaker listens on the whole external subnet; set the ASNs to match
+# your cluster's install-config platform.baremetal.bgpVIPConfig.
+# Default is unset.
+#
+#export ENABLE_BGP_TOR=true
+#
+# ASN of the ToR speaker (default 64513) and expected cluster ASN (64512):
+#export BGP_TOR_ASN=64513
+#export BGP_CLUSTER_ASN=64512
+#
+
+# BGP_VIP_MANAGEMENT -
+# Render platform.baremetal.bgpVIPConfig into the install-config so the
+# cluster advertises its API/ingress VIPs over BGP instead of managing them
+# with keepalived (enhancement 1982). Requires ENABLE_BGP_TOR (the peer the
+# cluster speaks to) and a FEATURE_SET that enables the BGPBasedVIPManagement
+# gate (TechPreviewNoUpgrade or DevPreviewNoUpgrade). The local ASN defaults
+# to BGP_CLUSTER_ASN, the peer ASN to BGP_TOR_ASN, and the peer address to
+# the ToR address on the external subnet; override the peer address with
+# BGP_VIP_PEER_ADDRESS if your topology differs. On dual-stack deployments
+# a second peer is rendered for the ToR's IPv6 address on the external v6
+# subnet (override with BGP_VIP_PEER_ADDRESS_V6).
+# Default is unset.
+#
+#export BGP_VIP_MANAGEMENT=true
+#export BGP_VIP_PEER_ADDRESS=
+#export BGP_VIP_PEER_ADDRESS_V6=
+#
+# Every optional peer field (port, timers, password, failureDetection,
+# peerReachability) is set on purpose so the full rendering path is
+# exercised end to end; the ToR is configured to match. Timers are whole
+# seconds (hold >= 3x keepalive, hold >= 3); the session password must
+# match on both ends.
+#export BGP_VIP_HOLD_TIME_SECONDS=90
+#export BGP_VIP_KEEPALIVE_TIME_SECONDS=30
+#export BGP_VIP_PASSWORD=dev-scripts-bgp
+#
+# FRR container image:
+#export BGP_TOR_IMAGE=quay.io/frrouting/frr:9.1.0
 
 # PERSISTENT_IMAGEREG
 # Default: false
@@ -401,6 +453,62 @@ set -x
 #export EXTERNAL_SUBNET_V4="192.168.111.0/24"
 #export EXTERNAL_SUBNET_V6="fd2e:6f44:5dd8:c956::/120"
 
+# ENABLE_NAT64 -
+# Enable NAT64/DNS64 to allow IPv6-only clusters (IP_STACK=v6) to run on
+# IPv4-only hosts (HOST_IP_STACK=v4). Uses TAYGA for NAT64 translation and
+# unbound for DNS64 synthesis, enabling cluster VMs to reach external IPv4
+# resources (e.g. container registries) via synthesized IPv6 addresses.
+# Requires: IP_STACK=v6 and HOST_IP_STACK=v4. Supported BMC_DRIVERs: redfish,
+# redfish-virtualmedia, ipmi and mixed. redfish (sushy) is reached over the host's
+# native IPv6 address; ipmi (vbmc, IPv4-only) is reached through NAT64 by embedding
+# its IPv4 address in NAT64_PREFIX. Because that embedding targets the RFC1918
+# baremetal network, BMC_DRIVER=mixed/ipmi requires a ULA NAT64_PREFIX (defaulted to
+# fd00:64::/96) -- the well-known 64:ff9b::/96 cannot carry RFC1918 (RFC 6052).
+# Default: false
+#
+#export ENABLE_NAT64=true
+
+# NAT64_PREFIX -
+# IPv6 prefix used for NAT64 address translation. Packets sent to addresses
+# in this prefix are translated to IPv4 by TAYGA.
+# Default: "64:ff9b::/96" (redfish drivers), or "fd00:64::/96" when
+# BMC_DRIVER=mixed/ipmi (those reach the RFC1918 BMC network through NAT64).
+# Note: The well-known prefix 64:ff9b::/96 cannot reach RFC1918 addresses.
+# Use a ULA prefix (e.g. "fd00:64::/96") if you need to reach private IPv4.
+# Only the /96 length is supported for BMC address embedding.
+#
+#export NAT64_PREFIX="64:ff9b::/96"
+
+# NAT64_V4_POOL -
+# IPv4 address pool used by TAYGA for dynamic NAT64 mappings.
+# Default: "192.168.255.0/24"
+#
+#export NAT64_V4_POOL="192.168.255.0/24"
+
+# NAT64_V4_ADDR -
+# TAYGA's own IPv4 address on the NAT64 TUN interface.
+# Default: "192.168.255.1"
+#
+#export NAT64_V4_ADDR="192.168.255.1"
+
+# NAT64_V6_ADDR -
+# TAYGA's own IPv6 address (source of the ICMPv6 errors it generates, e.g.
+# for PMTUD). Defaults to the 3rd address of EXTERNAL_SUBNET_V6, which is
+# on-link on the baremetal bridge. If you carve TAYGA its own subnet, set this
+# to an address outside any locally-attached subnet and route it to the NAT64
+# TUN device so error replies are delivered symmetrically.
+# Default: nth_ip(EXTERNAL_SUBNET_V6, 3)
+#
+#export NAT64_V6_ADDR="fd2e:6f44:5dd8:c956::3"
+
+# NAT64_DNS64_UPSTREAM -
+# Space-separated upstream resolver(s) the DNS64 unbound instance forwards to.
+# By default these are auto-discovered from the host's resolver config; set this
+# explicitly when the host has no usable upstream in resolv.conf (otherwise DNS64
+# falls back to 8.8.8.8, which is usually unreachable on a firewalled NAT64 host).
+#
+#export NAT64_DNS64_UPSTREAM="10.0.0.53"
+
 # ENABLE_BOOTSTRAP_STATIC_IP -
 # Configure a static IP for the bootstrap VM external NIC
 # (Currently this just expects a non-empty value, the IP is fixed to .9)
@@ -437,6 +545,13 @@ set -x
 # using single stack (either ipv4 or ipv6) and a static bootstrap IP (see the
 # ENABLE_BOOTSTRAP_STATIC_IP option above).
 # export EXTERNAL_LOADBALANCER=1
+
+# ADDN_DNS -
+# Additional DNS server for the dev-scripts host (not the target cluster).
+# This server will be used after dev-scripts reconfigures networking on the
+# host. It defaults to the first non-loopback IP from resolv.conf, but it's
+# safer to set this value explicitly if DNS does not come from DHCP.
+# ADDN_DNS=8.8.8.8
 
 ################################################################################
 ## VM Settings
@@ -479,6 +594,38 @@ set -x
 # Default is unset.
 #
 #export NODES_PLATFORM=baremetal
+
+# --- Baremetal platform variables ---
+# BAREMETAL_API_VIP and BAREMETAL_INGRESS_VIP are platform-level (used by
+# both IPI and ABI). AGENT_BAREMETAL_* vars are ABI-specific.
+
+# BAREMETAL_API_VIP -
+# API virtual IP for dnsmasq DNS on the provisioning host.
+# Required when NODES_PLATFORM=baremetal.
+#
+#export BAREMETAL_API_VIP="10.1.155.100"
+
+# BAREMETAL_INGRESS_VIP -
+# Ingress virtual IP. Defaults to BAREMETAL_API_VIP if unset
+# (common for 2-node TNF where API and ingress share a VIP).
+#
+#export BAREMETAL_INGRESS_VIP="10.1.155.101"
+
+# --- Baremetal ABI (Agent-Based Installation) variables ---
+# These are used when NODES_PLATFORM=baremetal with the agent installer (make agent).
+
+# AGENT_BAREMETAL_IPS -
+# Comma-separated node IPs, order matches NODES_FILE entries.
+# Required when NODES_PLATFORM=baremetal with agent installer.
+#
+#export AGENT_BAREMETAL_IPS="10.1.155.10,10.1.155.11"
+
+# AGENT_BAREMETAL_ISO_SERVER -
+# Full HTTP URL where the agent ISO is staged for Redfish VirtualMedia boot.
+# Must be an HTTP server reachable from the BMCs.
+# Required when NODES_PLATFORM=baremetal with agent installer.
+#
+#export AGENT_BAREMETAL_ISO_SERVER="http://10.1.235.49:8080/agent.x86_64.iso"
 
 # ENABLE_WORKLOAD_PARTITIONING -
 # Set to any non zero length string value to enable workload partitioning in the install config.
@@ -529,6 +676,12 @@ set -x
 #
 # Example:
 #export FEATURE_GATES="ExampleFeatureGateA=true,ExampleFeatureGateB=false"
+
+# OS_IMAGE_STREAM -
+# Set the specific OS Image Stream the cluster should use at install time.
+# Default: Undefined (uses the default OS Image Stream picked by the installer)
+#
+#export OS_IMAGE_STREAM="rhel-10"
 
 # MASTER_HOSTNAME_FORMAT -
 # Set a custom hostname format for masters. This is a format string that should
@@ -586,6 +739,14 @@ set -x
 #export ARBITER_MEMORY=8192
 #export ARBITER_DISK=50
 #export ARBITER_VCPU=2
+
+# FENCING_CREDENTIAL_IDENTIFIER -
+# Controls the identifier used in fencing credentials for Two Node Fencing.
+# Set to "hostname" to identify nodes by hostname (default), or "macAddress"
+# to identify nodes by their boot MAC address.
+# Default: "hostname"
+#
+#export FENCING_CREDENTIAL_IDENTIFIER=hostname
 
 # WORKER_HOSTNAME_FORMAT -
 # Set a custom hostname format for workers. This is a format string that should
@@ -662,6 +823,13 @@ set -x
 # Default: "8G"
 #
 # export VM_EXTRADISKS_SIZE="10G"
+
+# LIBVIRT_VOLUME_POOL -
+# Configure the name of the libvirt storage pool where VM disk images will be stored.
+# This is useful if you want to use a custom storage pool instead of the default.
+# Default: "oooq_pool"
+#
+# export LIBVIRT_VOLUME_POOL="my_custom_pool"
 
 ################################################################################
 ## Image Registry Settings
@@ -817,6 +985,27 @@ set -x
 # export BOND_CONFIG='none'
 
 ################################################################################
+## Bootstrap-in-Place (BiP) for Single Node OpenShift
+##
+
+# When enabled, deploys SNO without Ironic or a bootstrap VM.
+# The single master bootstraps itself from a RHCOS live ISO with embedded ignition.
+# make sno_bip uses prepare_images.sh for mirroring and does not run Ironic setup.
+# Requires NUM_MASTERS=1 and NUM_WORKERS=0.
+# export BOOTSTRAP_IN_PLACE=true
+
+# The disk where CoreOS will be installed on the SNO node.
+# Default is /dev/vda (virtio disk for libvirt VMs).
+# export SNO_INSTALLATION_DISK="/dev/vda"
+
+# Use MCO-managed CoreDNS for cluster records on the SNO node. This omits the
+# cluster domain and api/api-int/apps records from the guest-facing libvirt
+# network while retaining provisioner-facing records. ADDN_DNS must be
+# available for upstream resolution.
+# Default is false.
+# export SNO_BIP_SKIP_DNSMASQ=true
+
+################################################################################
 ## Agent Deployment
 ##
 
@@ -892,10 +1081,19 @@ set -x
 # AGENT_E2E_TEST_BOOT_MODE is set to ISO_NO_REGISTRY.
 # AGENT_CLEANUP_ISO_BUILDER_CACHE_LOCAL_DEV is useful for reclaiming disk space when building agent OVE ISO locally
 # by deleting all the files from the working directory, example ocp/ostest/iso_builder except the generated OVE ISO.
-# Set to 'true' to enable the cleanup. 
+# Set to 'true' to enable the cleanup.
 # Default behavior (unset or any value other than 'yes') is to skip cleanup.
 # Recommended to set to true for local dev/test purposes and unset in CI.
 # export AGENT_CLEANUP_ISO_BUILDER_CACHE_LOCAL_DEV=false
+
+# AGENT_ISO_NO_REGISTRY_BUILD_METHOD controls which method is used to build the OVE ISO when
+# AGENT_E2E_TEST_BOOT_MODE is set to ISO_NO_REGISTRY.
+# Options:
+#   'container'        - Uses containerized Dockerfile-based build (required for CI/build pipelines)
+#   'script' (default) - Uses build-ove-image.sh script directly (faster for local development/debugging)
+# The container method is required in CI/build pipeline environments where nested podman is not supported.
+# The script method is recommended for local development as it allows faster iteration and easier debugging.
+# export AGENT_ISO_NO_REGISTRY_BUILD_METHOD=script
 
 # Specifies the hostname of the node that should be identified and set as the rendezvous node 
 # during the OVE cluster installation process. This node acts as the bootstrap node in the cluster.
@@ -903,10 +1101,18 @@ set -x
 # Defaults to "${CLUSTER_NAME}_master_0" where the default CLUSTER_NAME is ostest.
 # export AGENT_RENDEZVOUS_NODE_HOSTNAME="${CLUSTER_NAME:-ostest}_master_1"
 
-# Specifies the expected ISO size in GB for OVE - ISO with no registry.
-# As the size of the ISO increases in future, increase the expected ISO size accordingly.
-# export AGENT_OVE_ISO_SIZE=40
-
+# AGENT_OVE_ISO_SOURCE lets you use a pre-built OVE ISO instead of building one locally when
+# AGENT_E2E_TEST_BOOT_MODE is set to ISO_NO_REGISTRY. When set, the local ISO build
+# (create_agent_iso_no_registry) is skipped and the ISO is obtained from this source.
+# Accepts one of:
+#   - a quay.io/redhat-user-workloads/... container image ref; the ISO is extracted from the image via:
+#       id=$(sudo podman create --arch amd64 <image>) && sudo podman cp "$id:/agent-ove.x86_64.iso" .
+#   - a local path/filename to an already-downloaded ISO
+# Direct https URLs (e.g. mirror.openshift.com / the Red Hat content-gateway) are not supported
+# here because they require Red Hat SSO authentication. Download such ISOs separately (via a
+# browser logged in to Red Hat SSO) and pass the resulting local file path.
+# export AGENT_OVE_ISO_SOURCE=/path/to/agent-ove.x86_64.iso
+# export AGENT_OVE_ISO_SOURCE=quay.io/redhat-user-workloads/<rest-of-path>@sha256:<digest>
 
 # Uncomment and set the following value to "true" to enable a test scenario
 # where the DNS is disabled on the hosts by setting its IP address to an incorrect value.
@@ -923,6 +1129,19 @@ set -x
 # workflow to continue ending with a successful cluster installation. If it fails to fix the issue
 # then the wait-for commands should timeout and fail.
 # This test case is only supported when IP_STACK=v4.
+#
+# 2. 'static_ip' test case:
+# Configures static networking on the nodes via the agent TUI (nmtui) instead of
+# using DHCP, then verifies at the end of the installation that each node came up
+# with the configured static IP and hostname. During the agent TUI automation a
+# new NetworkManager connection is created on each node with a static IPv4
+# address and hostname; static IPs are assigned starting at 192.168.111.80
+# (rendezvous node), incrementing by 1 for each additional node. After the
+# installation completes, the test ssh's to each node at its assigned static IP
+# and confirms the hostname matches, failing the deployment if any node is not
+# reachable at its static IP.
+# This test case requires AGENT_E2E_TEST_BOOT_MODE=ISO_NO_REGISTRY and is only
+# supported when IP_STACK=v4.
 #
 # export AGENT_TEST_CASES='bad_dns'
 
@@ -1020,3 +1239,16 @@ set -x
 # a complete isolation.
 #
 # export AGENT_ISOLATED_NETWORK=""
+
+# ENABLE_LLDP_TOR -
+# Emulate a top-of-rack LLDP switch on the hypervisor: run lldpd bound to
+# the libvirt tap devices (vnet*) so cluster nodes receive LLDPDUs inbound
+# on their NICs, exactly like from a real switch port. Consumed e.g. by the
+# kubernetes-nmstate LLDP e2e tests, which expect a neighbor with system
+# name "lldp-switch" on the primary NIC.
+# Default is unset.
+#
+#export ENABLE_LLDP_TOR=true
+#
+# Advertised LLDP system name (default lldp-switch):
+#export LLDP_TOR_SYSTEM_NAME=lldp-switch
