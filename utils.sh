@@ -672,6 +672,38 @@ EOF
     fi
 }
 
+# True when the oc-mirror binary is needed: either it is the configured mirror
+# command, or additional release payloads are requested, which are always
+# mirrored with oc-mirror whatever MIRROR_COMMAND is set to.
+function oc_mirror_required {
+  [[ "${MIRROR_COMMAND}" == "oc-mirror" ]] || [[ -n "${OPENSHIFT_ADDITIONAL_RELEASE_IMAGES//[[:space:]]/}" ]]
+}
+
+# Install the oc-mirror binary if it is required and not already installed.
+# oc-mirror is no longer part of the OpenShift payload, it is published
+# separately under https://mirror.openshift.com/pub/cgw/oc-mirror/latest/
+function install_oc_mirror {
+  local oc_mirror_file oc_mirror_exec tmpdir
+
+  if ! oc_mirror_required; then
+    return 0
+  fi
+  if [[ -x /usr/local/bin/oc-mirror ]]; then
+    return 0
+  fi
+
+  oc_mirror_file=oc-mirror-rhel9-linux-$(uname -m | sed 's/aarch64/arm64/;s/x86_64/amd64/').tar.gz
+  oc_mirror_exec=oc-mirror
+  tmpdir=$(mktemp -d)
+  pushd "${tmpdir}" > /dev/null || return 1
+  curl -O -L "https://mirror.openshift.com/pub/cgw/oc-mirror/latest/${oc_mirror_file}"
+  tar xzf "${oc_mirror_file}"
+  chmod +x "${oc_mirror_exec}"
+  sudo mv -f "${oc_mirror_exec}" /usr/local/bin
+  popd > /dev/null || return 1
+  rm -rf "${tmpdir}"
+}
+
 function setup_release_mirror {
 
   if [[ "${MIRROR_COMMAND}" == oc-adm ]]; then

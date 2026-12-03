@@ -9,6 +9,7 @@ source rhcos.sh
 source release_info.sh
 source utils.sh
 source validation.sh
+source oc_mirror.sh
 source prepare_images.sh
 
 early_deploy_validation

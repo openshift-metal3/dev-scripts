@@ -89,6 +89,15 @@ is_mirroring () {
 # identify the command used to mirror images, either 'oc-adm' or 'oc-mirror'
 export MIRROR_COMMAND=${MIRROR_COMMAND:-oc-adm}
 
+# Space separated list of additional OpenShift release payloads to mirror into
+# the local registry, in addition to OPENSHIFT_RELEASE_IMAGE. They are mirrored
+# with oc-mirror, whatever MIRROR_COMMAND is set to, and the generated
+# ImageDigestMirrorSet/ImageTagMirrorSet objects are installed as cluster
+# manifests. A non-empty list with mirroring disabled is ignored with a warning,
+# and an empty or unset list always withdraws the mirror rules that an earlier
+# run installed. Mirroring being disabled withdraws them too.
+export OPENSHIFT_ADDITIONAL_RELEASE_IMAGES=${OPENSHIFT_ADDITIONAL_RELEASE_IMAGES:-}
+
 # mirror images for installation in restricted network
 export OC_MIRROR_TO_FILE=${OC_MIRROR_TO_FILE:-}
 
@@ -485,7 +494,7 @@ export DISABLE_MULTICAST=${DISABLE_MULTICAST:-false}
 # Defaults the AGENT_WAIT_FOR_INSTALL_COMPLETE variable
 export AGENT_WAIT_FOR_INSTALL_COMPLETE=${AGENT_WAIT_FOR_INSTALL_COMPLETE:-true}
 
-# Agent specific configuration 
+# Agent specific configuration
 
 function invalidAgentValue() {
   printf "Found invalid value \"%s\" for AGENT_E2E_TEST_SCENARIO. Supported values: 'COMPACT_IPXX', 'HA_IPXX', 'SNO_IPXX', 'TNA_IPXX', '4CONTROL_IPXX', or '5CONTROL_IPXX', where XX is 'V4', 'V6', or 'V4V6'" "${AGENT_E2E_TEST_SCENARIO}"
@@ -520,7 +529,7 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
   SCENARIO=${arr[0]}
   IP_STACK=$(echo "${arr[1]##*IP}" | tr V v)
   export IP_STACK
-  
+
   if [[ "$delimiterCount" == "2" ]]; then
     export NETWORKING_MODE=${arr[2]}
     if [[ $NETWORKING_MODE != "DHCP" ]]; then
@@ -670,8 +679,8 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
     exit 1
   fi
 
-  # We're interested in booting a plain iPXE, so setting back the libivirt 
-  # firmware to the default 
+  # We're interested in booting a plain iPXE, so setting back the libivirt
+  # firmware to the default
   if [[ "${AGENT_E2E_TEST_BOOT_MODE}" == "PXE" ]] || [[ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISCSI" ]]; then
     LIBVIRT_FIRMWARE=bios
   fi
@@ -752,6 +761,15 @@ if [[ "${SCENARIO}" == "SNO" ]]; then
   fi
 fi
 
+# IPv6 implies image mirroring, unless NAT64 or the agent no-registry mode
+# provides external registry access. Resolve that default here so that every
+# entry point makes the same mirroring decision. IP_STACK defaults to v6 in
+# network.sh; use the same effective default here.
+if [[ "${IP_STACK:-v6}" = "v6" ]] && [[ "${ENABLE_NAT64:-false}" != "true" ]] &&
+[[ "${AGENT_E2E_TEST_BOOT_MODE:-}" != "ISO_NO_REGISTRY" ]]; then
+  export MIRROR_IMAGES=${MIRROR_IMAGES:-true}
+fi
+
 if [[ "${MIRROR_IMAGES,,}" != "false" ]] && [[ "${MIRROR_IMAGES,,}" == "true" || -z "${IP_STACK:-}" || "$IP_STACK" = "v6" ]]; then
 
    if [[ "${MIRROR_COMMAND}" == "oc-mirror" ]]; then
@@ -764,7 +782,7 @@ if [[ "${MIRROR_IMAGES,,}" != "false" ]] && [[ "${MIRROR_IMAGES,,}" == "true" ||
         # For the agent installer version check, a valid tag must be supplied (not 'latest').
        if [[ ${#OPENSHIFT_RELEASE_TAG} = 64 ]] && [[ ${OPENSHIFT_RELEASE_TAG} =~ [:alnum:] ]]; then
          # If the tag is a digest, let's keep the override as OPENSHIFT_RELEASE_IMAGE
-         # Since mirror-by-digest-only = true on the bootstrap 
+         # Since mirror-by-digest-only = true on the bootstrap
            export OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE="${OPENSHIFT_RELEASE_IMAGE}"
        else
            export OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}/${LOCAL_IMAGE_URL_SUFFIX}:${OPENSHIFT_RELEASE_TAG}"

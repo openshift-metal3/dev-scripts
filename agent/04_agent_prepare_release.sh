@@ -175,9 +175,22 @@ write_pull_secret
 
 # Release mirroring could be required by the subsequent steps
 # even if the current one will be skipped
+if is_mirroring && [[ -n "${OPENSHIFT_ADDITIONAL_RELEASE_IMAGES//[[:space:]]/}" ]] && [[ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ]]; then
+   error "OPENSHIFT_ADDITIONAL_RELEASE_IMAGES is not supported with AGENT_E2E_TEST_BOOT_MODE=ISO_NO_REGISTRY."
+   error "The generated mirror sets would point at a registry that does not exist in the installed cluster."
+   exit 1
+fi
+
 if [[ "${MIRROR_IMAGES}" == "true" ]]; then
    setup_release_mirror
 fi
+
+# Additional release payloads are always mirrored with oc-mirror, independently
+# of MIRROR_COMMAND. The mirror sets oc-mirror generates for them are installed
+# by the agent installer from EXTRA_MANIFESTS_PATH. This runs outside the
+# mirroring branch so that clearing the variable also withdraws the mirror rules
+# an earlier run generated.
+mirror_additional_release_images "${EXTRA_MANIFESTS_PATH}" || exit 1
 
 REPO_OVERRIDES=$(get_repo_overrides)
 export REPO_OVERRIDES
