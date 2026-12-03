@@ -994,7 +994,7 @@ function mirror_single_image() {
     RANDOM_SUFFIX=$(tr -dc A-Za-z0-9 </dev/urandom | head -c 13 ; echo '')
 
       cat > "${MANIFESTS_DIR}/imageContentSourcePolicy-${RANDOM_SUFFIX}.yaml" << EOF
-apiVersion: operators.coreos.com/v1alpha1
+apiVersion: operator.openshift.io/v1alpha1
 kind: ImageContentSourcePolicy
 metadata:
   name: local-registry-for-custom-images-${RANDOM_SUFFIX}
