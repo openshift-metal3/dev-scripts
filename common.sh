@@ -432,11 +432,6 @@ fi
 
 export EXTERNAL_DNS=${EXTERNAL_DNS:-}
 
-if [ -n "$EXTERNAL_DNS" ] && [ -z "$EXTERNAL_LOADBALANCER" ]; then
-  error "EXTERNAL_DNS requires EXTERNAL_LOADBALANCER to be set as well"
-  exit 1
-fi
-
 # shellcheck disable=SC1091
 source /etc/os-release
 export DISTRO="${ID}${VERSION_ID%.*}"
