@@ -63,6 +63,11 @@ function early_deploy_validation() {
     early_either_validation
     early_bgp_vip_validation
 
+    if [ -n "$EXTERNAL_DNS" ] && [ -z "$EXTERNAL_LOADBALANCER" ]; then
+        error "EXTERNAL_DNS requires EXTERNAL_LOADBALANCER to be set as well"
+        exit 1
+    fi
+
     if [ ! -s "${PERSONAL_PULL_SECRET}" ] && [ "${OPENSHIFT_RELEASE_TYPE}" != "okd" ]; then
         error "${PERSONAL_PULL_SECRET} is missing or empty"
         if [ -n "${PULL_SECRET:-}" ]; then

@@ -179,6 +179,14 @@ EOF
     fi
 }
 
+function dns_records_type() {
+    if [ -n "$EXTERNAL_DNS" ]; then
+cat <<EOF
+    dnsRecordsType: External
+EOF
+    fi
+}
+
 function bgp_vip_config() {
     if [[ "${BGP_VIP_MANAGEMENT:-false}" == "true" ]]; then
         local peer_address peer_address_v6
@@ -453,6 +461,7 @@ $(external_mac)
 $(setVIPs apivips)
 $(setVIPs ingressvips)
 $(loadbalancer_type)
+$(dns_records_type)
 $(bgp_vip_config)
     hosts:
 EOF
