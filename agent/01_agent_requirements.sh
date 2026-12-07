@@ -36,20 +36,7 @@ if [[ ${REGISTRY_BACKEND} = "quay" ]]; then
 
 fi
 
-if [[ "${MIRROR_COMMAND}" == oc-mirror ]]; then
-
-   # oc-mirror is no longer part of the OpenShift payload, it is published separately
-   # under https://mirror.openshift.com/pub/cgw/oc-mirror/latest/
-   oc_mirror_file=oc-mirror-rhel9-linux-$(uname -m | sed 's/aarch64/arm64/;s/x86_64/amd64/').tar.gz
-   oc_mirror_exec=oc-mirror
-   if [[ ! -f "/usr/local/bin/${oc_mirror_exec}" ]]; then
-      curl -O -L https://mirror.openshift.com/pub/cgw/oc-mirror/latest/${oc_mirror_file}
-      tar xzf ${oc_mirror_file}
-      chmod +x "${oc_mirror_exec}"
-      sudo mv -f "${oc_mirror_exec}" /usr/local/bin
-      rm -f ${oc_mirror_file}
-   fi
-fi
+install_oc_mirror
 
 if [[ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISCSI" ]]; then
     # Install shell to administer local storage

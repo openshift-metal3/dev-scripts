@@ -96,6 +96,12 @@ function prepare_images() {
 
     if [[ ! -z "${MIRROR_IMAGES}" && "${MIRROR_IMAGES,,}" != "false" ]]; then
 
+        if [[ "${MIRROR_COMMAND}" == "oc-mirror" ]]; then
+            error "MIRROR_COMMAND=oc-mirror is only supported by the agent installer flow (make agent)."
+            error "Use MIRROR_COMMAND=oc-adm, the default, for the IPI flow."
+            return 1
+        fi
+
         setup_release_mirror
 
         # Build a local release image, if no *_LOCAL_IMAGE env variables are set then this is just a copy of the release image
@@ -163,6 +169,13 @@ function prepare_images() {
             IFS=' '
         fi
     fi
+
+    # Additional release payloads are always mirrored with oc-mirror,
+    # independently of MIRROR_COMMAND, and the mirror sets oc-mirror generates
+    # for them are installed as day-0 cluster manifests. This runs outside the
+    # mirroring branch so that clearing the variable, or disabling mirroring,
+    # also withdraws the mirror rules an earlier run generated.
+    mirror_additional_release_images "${OCP_DIR}/manifests" || return 1
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
@@ -173,9 +186,16 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     source network.sh
     source utils.sh
     source validation.sh
+    source oc_mirror.sh
 
     if is_mirroring; then
         early_deploy_validation
         prepare_images
+    else
+        # Nothing is mirrored, but a cleared list, or mirroring being disabled,
+        # must still withdraw the mirror rules that an earlier run installed
+        # (make prepare_images / sno_bip). A list which is still set is reported
+        # as a warning by mirror_additional_release_images.
+        mirror_additional_release_images "${OCP_DIR}/manifests"
     fi
 fi
