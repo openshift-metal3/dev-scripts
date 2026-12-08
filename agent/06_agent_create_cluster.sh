@@ -19,10 +19,14 @@ source "$SCRIPTDIR/validation.sh"
 source "$SCRIPTDIR/release_info.sh"
 source "$SCRIPTDIR/agent/common.sh"
 source "$SCRIPTDIR/agent/iscsi_utils.sh"
+source "$SCRIPTDIR/agent/verify_static_ips.sh"
 source "$SCRIPTDIR/agent/iso_no_registry.sh"
 
 early_deploy_validation
 validate_agent_test_cases
+if has_agent_test_case verify_static_ips; then
+    verify_static_ips_precheck
+fi
 
 function create_pxe_files() {
     local asset_dir=${1}
@@ -955,6 +959,10 @@ case "${AGENT_E2E_TEST_BOOT_MODE}" in
         echo "Finished verifying static networking on all nodes"
     fi
 
+    if has_agent_test_case verify_static_ips; then
+        run_verify_static_ips || exit 1
+    fi
+
     exit 0
     ;;
 esac
@@ -988,6 +996,10 @@ fi
 
 
 wait_for_cluster_ready
+
+if has_agent_test_case verify_static_ips; then
+    run_verify_static_ips || exit 1
+fi
 
 if [[ "${NODES_PLATFORM}" == "baremetal" ]]; then
     eject_agent_iso_baremetal

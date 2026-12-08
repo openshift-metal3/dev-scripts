@@ -68,6 +68,25 @@ function iscsi_nic_ip() {
     echo "${ISCSI_NETWORK_SUBNET}.$((20 + offset + node_num))"
 }
 
+# Host index, within EXTERNAL_SUBNET_V4/V6, of a node's baremetal address as set
+# in agent-config.yaml. Ordered masters, arbiters, workers, extra workers.
+function agent_node_ip_index() {
+    local node_type=${1}
+    local node_num=${2}
+    local base=80   # outside the range used for DHCP
+    local offset
+    if [[ "${NETWORKING_MODE}" == "DHCP" ]]; then
+        base=20
+    fi
+    case "${node_type}" in
+        master)  offset=0 ;;
+        arbiter) offset=${NUM_MASTERS} ;;
+        worker)  offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0})) ;;
+        *)       offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+    esac
+    echo $((base + offset + node_num))
+}
+
 # For OVE CI jobs, this config var may be provided directly as a dependency by the test.
 # If set, it will be used by the build_ove_iso_script. Such feature will be mainly used
 # to test the Appliance repo in the Prow CI.
