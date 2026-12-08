@@ -60,18 +60,12 @@ function configure_node() {
   local node_type="$1"
   local node_num="$2"
 
-  if [[ $NETWORKING_MODE == "DHCP" ]]; then
-    base_ip=20
-  else
-    # Set outside the range used for dhcp
-    base_ip=80
-  fi
-
   local cluster_name="${CLUSTER_NAME}_${node_type}_${node_num}"
   local hostname
   # shellcheck disable=SC2059
   hostname="$(printf "${MASTER_HOSTNAME_FORMAT}" "${node_num}")"
-  local ip=$((base_ip + node_num))
+  local ip
+  ip=$(agent_node_ip_index "${node_type}" "${node_num}")
 
   if [[ "$node_type" == "master" ]]; then
     AGENT_MASTER_HOSTNAMES+=("$hostname")
@@ -81,19 +75,16 @@ function configure_node() {
     local hostname
     # shellcheck disable=SC2059
     hostname="$(printf "${ARBITER_HOSTNAME_FORMAT}" "${node_num}")"
-    local ip=$((base_ip + NUM_MASTERS + node_num))
   fi
   if [[ "$node_type" == "worker" ]]; then
     local hostname
     # shellcheck disable=SC2059
     hostname="$(printf "${WORKER_HOSTNAME_FORMAT}" "${node_num}")"
-    local ip=$((base_ip + NUM_MASTERS + NUM_ARBITERS + node_num))
   fi
   if [[ "$node_type" == "extraworker" ]]; then
     local hostname
     # shellcheck disable=SC2059
     hostname="$(printf "${EXTRA_WORKER_HOSTNAME_FORMAT}" "${node_num}")"
-    local ip=$((base_ip + NUM_MASTERS + NUM_ARBITERS + NUM_WORKERS + node_num))
   fi
 
   if [[ "$node_type" != "extraworker" ]]; then
@@ -104,13 +95,13 @@ function configure_node() {
 
   local node_ip
   if [[ "$IP_STACK" = "v4" ]]; then
-      node_ip=$(nth_ip "${EXTERNAL_SUBNET_V4}" ${ip})
+      node_ip=$(nth_ip "${EXTERNAL_SUBNET_V4}" "${ip}")
   elif [[ "$IP_STACK" = "v6" ]]; then
-      node_ip=$(nth_ip "${EXTERNAL_SUBNET_V6}" ${ip})
+      node_ip=$(nth_ip "${EXTERNAL_SUBNET_V6}" "${ip}")
   else
       # v4v6
-      node_ip=$(nth_ip "${EXTERNAL_SUBNET_V4}" ${ip})
-      ipv6=$(nth_ip "${EXTERNAL_SUBNET_V6}" ${ip})
+      node_ip=$(nth_ip "${EXTERNAL_SUBNET_V4}" "${ip}")
+      ipv6=$(nth_ip "${EXTERNAL_SUBNET_V6}" "${ip}")
       add_dns_entry "$ipv6" "$hostname"
   fi
 
