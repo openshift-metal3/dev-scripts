@@ -143,7 +143,44 @@ if [ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ] ; then
     fi
 fi
 
-# Static IP assignment for the 'static_ip' agent TUI test case.
+# Valid AGENT_TEST_CASES entries (see config_example.sh).
+export AGENT_VALID_TEST_CASES="bad_dns agent_tui_static_ip verify_static_ips"
+
+# has_agent_test_case <name> - succeed if <name> is exactly one of the
+# comma-separated AGENT_TEST_CASES entries (whitespace is ignored and newlines
+# count as commas). The match is case-sensitive even under the caller's
+# nocasematch.
+function has_agent_test_case() {
+    local entry entries restore rc=1 cases=${AGENT_TEST_CASES:-}
+    restore=$(shopt -p nocasematch || true)
+    shopt -u nocasematch
+    IFS=, read -ra entries <<< "${cases//$'\n'/,}"
+    for entry in "${entries[@]}"; do
+        if [[ "${entry//[[:space:]]/}" == "$1" ]]; then
+            rc=0
+            break
+        fi
+    done
+    ${restore}
+    return ${rc}
+}
+
+# validate_agent_test_cases - exit if AGENT_TEST_CASES has an unknown entry (a
+# typo or a renamed test case), which would otherwise be silently ignored.
+function validate_agent_test_cases() {
+    local entry entries cases=${AGENT_TEST_CASES:-}
+    IFS=, read -ra entries <<< "${cases//$'\n'/,}"
+    for entry in "${entries[@]}"; do
+        entry="${entry//[[:space:]]/}"
+        [[ -z "${entry}" ]] && continue
+        if ! AGENT_TEST_CASES="${AGENT_VALID_TEST_CASES// /,}" has_agent_test_case "${entry}"; then
+            echo "ERROR: unknown AGENT_TEST_CASES entry '${entry}'; valid: ${AGENT_VALID_TEST_CASES// /, }"
+            exit 1
+        fi
+    done
+}
+
+# Static IP assignment for the 'agent_tui_static_ip' agent TUI test case.
 # The rendezvous node (first master) is assigned .80 and each subsequent node
 # increments by one, ordered masters, then workers, then arbiters.
 export AGENT_STATIC_IP_PREFIX="192.168.111"
@@ -163,9 +200,9 @@ function staticIPForNode() {
 }
 
 function getRendezvousIP() {
-    # For the 'static_ip' test case the rendezvous node is assigned a known
-    # static IP via the agent TUI, so return that directly.
-    if [[ "${AGENT_TEST_CASES:-}" =~ "static_ip" ]]; then
+    # For the 'agent_tui_static_ip' test case the rendezvous node is assigned a
+    # known static IP via the agent TUI, so return that directly.
+    if has_agent_test_case agent_tui_static_ip; then
         staticIPForNode master 0
         return
     fi

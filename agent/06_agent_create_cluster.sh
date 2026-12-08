@@ -22,6 +22,7 @@ source "$SCRIPTDIR/agent/iscsi_utils.sh"
 source "$SCRIPTDIR/agent/iso_no_registry.sh"
 
 early_deploy_validation
+validate_agent_test_cases
 
 function create_pxe_files() {
     local asset_dir=${1}
@@ -330,10 +331,10 @@ function hostname_format_for_node_type(){
   esac
 }
 
-# Configuration step of the 'static_ip' test case: drive the agent TUI to
+# Configuration step of the 'agent_tui_static_ip' test case: drive the agent TUI to
 # assign a static IP and hostname to each node of the given type. The static
 # IPs are derived from staticIPForNode (see agent/common.sh).
-function test_case_do_static_ip(){
+function test_case_do_agent_tui_static_ip(){
   local node_type=$1
   local node_count=$2
 
@@ -357,10 +358,10 @@ function test_case_do_static_ip(){
     done
 }
 
-# Verification step of the 'static_ip' test case: confirm each node of the given
+# Verification step of the 'agent_tui_static_ip' test case: confirm each node of the given
 # type is reachable at the static IP it was assigned via the agent TUI, and that
 # its hostname was applied. Exits non-zero if any node fails verification.
-function test_case_verify_static_ip(){
+function test_case_verify_agent_tui_static_ip(){
   local node_type=$1
   local node_count=$2
 
@@ -392,12 +393,12 @@ function test_case_verify_static_ip(){
         done
 
         if [[ -z "${actual_hostname}" ]]; then
-            echo "ERROR: static_ip test case failed - could not ssh to ${node_type}-${n} at static IP ${node_ip}"
+            echo "ERROR: agent_tui_static_ip test case failed - could not ssh to ${node_type}-${n} at static IP ${node_ip}"
             return 1
         fi
         # Compare the short hostname (strip any domain suffix)
         if [[ "${actual_hostname%%.*}" != "${expected_hostname}" ]]; then
-            echo "ERROR: static_ip test case failed - node at ${node_ip} has hostname '${actual_hostname}', expected '${expected_hostname}'"
+            echo "ERROR: agent_tui_static_ip test case failed - node at ${node_ip} has hostname '${actual_hostname}', expected '${expected_hostname}'"
             return 1
         fi
         echo "Verified ${node_type}-${n}: reachable at ${node_ip} with hostname ${expected_hostname}"
@@ -652,7 +653,7 @@ function test_case_do_bad_dns() {
 }
 
 function run_agent_test_cases() {
-  if [[ $AGENT_TEST_CASES =~ "bad_dns" ]]; then
+  if has_agent_test_case bad_dns; then
     test_case_do_bad_dns
   fi
 }
@@ -915,15 +916,15 @@ case "${AGENT_E2E_TEST_BOOT_MODE}" in
         echo "aarch64: CDROM media ejected from all VMs"
     fi
 
-    if [[ "${AGENT_TEST_CASES:-}" =~ "static_ip" ]]; then
-        # The static_ip test case configures IPv4 static addresses only.
+    if has_agent_test_case agent_tui_static_ip; then
+        # The agent_tui_static_ip test case configures IPv4 static addresses only.
         if [[ "${IP_STACK}" != "v4" ]]; then
-            echo "ERROR: the 'static_ip' test case is only supported with IP_STACK=v4 (got '${IP_STACK}')"
+            echo "ERROR: the 'agent_tui_static_ip' test case is only supported with IP_STACK=v4 (got '${IP_STACK}')"
             exit 1
         fi
-        test_case_do_static_ip master "$NUM_MASTERS"
-        test_case_do_static_ip worker "$NUM_WORKERS"
-        test_case_do_static_ip arbiter "$NUM_ARBITERS"
+        test_case_do_agent_tui_static_ip master "$NUM_MASTERS"
+        test_case_do_agent_tui_static_ip worker "$NUM_WORKERS"
+        test_case_do_agent_tui_static_ip arbiter "$NUM_ARBITERS"
     else
         automate_rendezvousIP_selection master "$NUM_MASTERS"
         automate_rendezvousIP_selection worker "$NUM_WORKERS"
@@ -943,14 +944,14 @@ case "${AGENT_E2E_TEST_BOOT_MODE}" in
     RENDEZVOUS_IP=$rendezvousIP OCP_DIR=$ocp_dir_abs_path INGRESS_VIPS=${INGRESS_VIPS:-} API_VIPS=${API_VIPS:-} go run main.go
     popd
 
-    # Verification step of the 'static_ip' test case: now that installation has
-    # completed, confirm each node came up with the static IP and hostname that
-    # were configured via the agent TUI.
-    if [[ "${AGENT_TEST_CASES:-}" =~ "static_ip" ]]; then
+    # Verification step of the 'agent_tui_static_ip' test case: now that
+    # installation has completed, confirm each node came up with the static IP
+    # and hostname that were configured via the agent TUI.
+    if has_agent_test_case agent_tui_static_ip; then
         echo "Running test scenario: verify static IPs configured via agent-tui"
-        test_case_verify_static_ip master "$NUM_MASTERS"
-        test_case_verify_static_ip worker "$NUM_WORKERS"
-        test_case_verify_static_ip arbiter "$NUM_ARBITERS"
+        test_case_verify_agent_tui_static_ip master "$NUM_MASTERS"
+        test_case_verify_agent_tui_static_ip worker "$NUM_WORKERS"
+        test_case_verify_agent_tui_static_ip arbiter "$NUM_ARBITERS"
         echo "Finished verifying static networking on all nodes"
     fi
 

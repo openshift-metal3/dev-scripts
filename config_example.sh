@@ -1136,6 +1136,7 @@ set -x
 # where the DNS is disabled on the hosts by setting its IP address to an incorrect value.
 # Uncomment and set the following value to one or more test cases below.
 # Multiple test cases can be listed using ',' as the delimiter.
+# An unknown test case name fails the deployment.
 #
 # 1. 'bad_dns' test case:
 # The DNS is disabled on the hosts by setting its IP address to an incorrect value.
@@ -1148,7 +1149,7 @@ set -x
 # then the wait-for commands should timeout and fail.
 # This test case is only supported when IP_STACK=v4.
 #
-# 2. 'static_ip' test case:
+# 2. 'agent_tui_static_ip' test case:
 # Configures static networking on the nodes via the agent TUI (nmtui) instead of
 # using DHCP, then verifies at the end of the installation that each node came up
 # with the configured static IP and hostname. During the agent TUI automation a
