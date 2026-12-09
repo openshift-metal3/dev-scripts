@@ -345,6 +345,13 @@ function configure_dnsmasq() {
   add_dnsmasq_multi_entry "ingressvip" "${ingressVips}"
 
   echo "listen-address=::1" | sudo tee -a "${PATH_CONF_DNSMASQ}"
+  # Baremetal nodes use the provisioning host as their DNS server, and NM's
+  # dnsmasq only binds loopback by default. In the libvirt flow the managed
+  # network's own dnsmasq already serves PROVISIONING_HOST_EXTERNAL_IP, so
+  # only add the listener for baremetal to avoid a port-53 conflict.
+  if [[ "${NODES_PLATFORM:-}" == "baremetal" ]]; then
+      echo "listen-address=${PROVISIONING_HOST_EXTERNAL_IP}" | sudo tee -a "${PATH_CONF_DNSMASQ}"
+  fi
 
   # Risk reduction for CVE-2020-25684, CVE-2020-25685, and CVE-2020-25686
   # See: https://access.redhat.com/security/vulnerabilities/RHSB-2021-001
