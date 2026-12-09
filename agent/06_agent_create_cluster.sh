@@ -153,7 +153,19 @@ function attach_agent_iso() {
 function redfish_curl() {
     local user="$1" password="$2" url="$3"
     shift 3
-    curl -sf -u "${user}":"${password}" -k -H 'Content-Type: application/json' "$url" "$@"
+    # Write each attempt to a temp file: a retried request whose first attempt
+    # failed mid-transfer would otherwise concatenate partial and complete
+    # responses on stdout, breaking the jq consumers of this output.
+    local out
+    out=$(mktemp)
+    if curl -sf --retry 3 --retry-delay 5 --retry-all-errors -o "${out}" \
+            -u "${user}":"${password}" -k -H 'Content-Type: application/json' "$url" "$@"; then
+        cat "${out}"
+        rm -f "${out}"
+    else
+        rm -f "${out}"
+        return 1
+    fi
 }
 
 # iLO returns 400 when the requested reset transition already happened
