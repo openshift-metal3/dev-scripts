@@ -156,6 +156,20 @@ function redfish_curl() {
     curl -sf -u "${user}":"${password}" -k -H 'Content-Type: application/json' "$url" "$@"
 }
 
+# iLO returns 400 when the requested reset transition already happened
+# (e.g. a replayed request after a lost response); it does not re-execute
+# the action. Verify the resulting power state instead of failing on the
+# rejected replay.
+function redfish_reset() {
+    local user="$1" password="$2" systemurl="$3" reset_type="$4" want_state="$5"
+    if ! redfish_curl "$user" "$password" "$systemurl/Actions/ComputerSystem.Reset" \
+            -d "{\"ResetType\": \"${reset_type}\"}"; then
+        local current_state
+        current_state=$(redfish_curl "$user" "$password" "$systemurl" | jq -r .PowerState)
+        [[ "${current_state}" == "${want_state}" ]] || return 1
+    fi
+}
+
 # Mounts the agent ISO via Redfish VirtualMedia on each baremetal node.
 # Currently tested on HPE iLO; other vendors may need Ironic's boot interface
 # for vendor-specific VirtualMedia quirks.
@@ -213,11 +227,20 @@ function mount_agent_iso_baremetal() {
             echo "WARNING: VirtualMedia reports Inserted=${inserted} for ${node_name}"
         fi
 
+        # iLO rejects boot-settings changes while the host is in POST:
+        # force the node off first so the PATCH below is accepted.
+        local power_state
+        power_state=$(redfish_curl "$user" "$password" "$systemurl" | jq -r .PowerState)
+        if [[ "$power_state" != "Off" ]]; then
+            redfish_reset "$user" "$password" "$systemurl" ForceOff Off
+            sleep 5
+        fi
+
         redfish_curl "$user" "$password" "$systemurl" -X PATCH \
             -d '{"Boot": {"BootSourceOverrideTarget": "Cd", "BootSourceOverrideEnabled": "Once"}}'
 
-        redfish_curl "$user" "$password" "$systemurl/Actions/ComputerSystem.Reset" \
-            -d '{"ResetType": "ForceRestart"}'
+        # Power on (ForceRestart is rejected by iLO when the system is off)
+        redfish_reset "$user" "$password" "$systemurl" On On
 
         echo "Node ${node_name} booting from ISO"
     done
