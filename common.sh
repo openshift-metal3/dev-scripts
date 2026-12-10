@@ -435,11 +435,16 @@ export TEST_CUSTOM_MAO=${TEST_CUSTOM_MAO:-false}
 export ENABLE_BOOTSTRAP_STATIC_IP=${ENABLE_BOOTSTRAP_STATIC_IP:-}
 
 export EXTERNAL_LOADBALANCER=${EXTERNAL_LOADBALANCER:-}
+# The latest origin-haproxy-router image no longer ships the haproxy binary,
+# so pin a tag that does.
+export EXTERNAL_LOADBALANCER_IMAGE=${EXTERNAL_LOADBALANCER_IMAGE:-quay.io/openshift/origin-haproxy-router:4.22}
 
 if [ -n "$EXTERNAL_LOADBALANCER" ] && [ -z "$ENABLE_BOOTSTRAP_STATIC_IP" ]; then
   error "EXTERNAL_LOADBALANCER requires ENABLE_BOOTSTRAP_STATIC_IP to be set as well"
   exit 1
 fi
+
+export EXTERNAL_DNS=${EXTERNAL_DNS:-}
 
 # shellcheck disable=SC1091
 source /etc/os-release
