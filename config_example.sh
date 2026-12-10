@@ -1136,6 +1136,7 @@ set -x
 # where the DNS is disabled on the hosts by setting its IP address to an incorrect value.
 # Uncomment and set the following value to one or more test cases below.
 # Multiple test cases can be listed using ',' as the delimiter.
+# An unknown test case name fails the deployment.
 #
 # 1. 'bad_dns' test case:
 # The DNS is disabled on the hosts by setting its IP address to an incorrect value.
@@ -1148,7 +1149,7 @@ set -x
 # then the wait-for commands should timeout and fail.
 # This test case is only supported when IP_STACK=v4.
 #
-# 2. 'static_ip' test case:
+# 2. 'agent_tui_static_ip' test case:
 # Configures static networking on the nodes via the agent TUI (nmtui) instead of
 # using DHCP, then verifies at the end of the installation that each node came up
 # with the configured static IP and hostname. During the agent TUI automation a
@@ -1161,7 +1162,20 @@ set -x
 # This test case requires AGENT_E2E_TEST_BOOT_MODE=ISO_NO_REGISTRY and is only
 # supported when IP_STACK=v4.
 #
+# 3. 'verify_static_ips' test case:
+# After the installation completes, waits for the cluster to be stable, then checks
+# that each node came up on its static IP (192.168.111.80 onwards): the node's
+# InternalIP is that address and it answers ssh there with its hostname. In
+# AGENT_E2E_TEST_BOOT_MODE=ISCSI it also checks each node's iSCSI session and that
+# its iSCSI NIC kept its address. Fails the deployment if any node is wrong.
+# Supported with static scenarios (NETWORKING_MODE not DHCP), or with
+# AGENT_E2E_TEST_BOOT_MODE=ISO_NO_REGISTRY together with 'agent_tui_static_ip';
+# IP_STACK=v4 only; not with AGENT_STATIC_IP_NODE0_ONLY=true,
+# NODES_PLATFORM=baremetal or AGENT_WAIT_FOR_INSTALL_COMPLETE=false. Unsupported setups fail before the image is built.
+#
 # export AGENT_TEST_CASES='bad_dns'
+# export AGENT_TEST_CASES='verify_static_ips'
+# export AGENT_TEST_CASES='agent_tui_static_ip,verify_static_ips'
 
 # Uncomment the following line to deploy the cluster using the appliance model
 # The appliance model boots the host using the unconfigured ignition. It then mounts
