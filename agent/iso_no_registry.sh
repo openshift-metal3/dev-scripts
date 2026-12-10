@@ -4,15 +4,9 @@ set -euo pipefail
 # OVE (OpenShift Virtualization Edition) ISO building utilities
 # Functions for creating agent ISOs without embedded registry
 
-# Check if using a custom registry (not upstream quay.io or CI registry)
-function is_custom_registry() {
-  [[ ! "${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE}" =~ quay\.io ]] && \
-  [[ ! "${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE}" =~ registry\.ci\.openshift\.org ]]
-}
-
-# Determine release image URL based on mirror configuration
+# Select the custom release image when component overrides are specified.
 function get_release_image_url() {
-  if [[ "${MIRROR_IMAGES}" == "true" ]] && [[ -n "$(get_repo_overrides)" ]]; then
+  if [[ -n "$(get_repo_overrides)" ]]; then
     echo "${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE}"
   else
     echo "${OPENSHIFT_RELEASE_IMAGE}"
@@ -23,9 +17,8 @@ function get_release_image_url() {
 function build_ove_iso_script() {
   local asset_dir=$1
   local release_image_url=$2
-  local mirror_path_arg=$3
-  local registry_cert_arg=$4
-  local ocp_version=$5
+  local registry_cert_arg=$3
+  local ocp_version=$4
 
   # The OVE ISO builder is extracted from a release-specific image, and --fips
   # was only added to it in 5.1, so older releases ship a script without it.
@@ -37,7 +30,7 @@ function build_ove_iso_script() {
     exit 1
   fi
 
-  # shellcheck disable=SC2086 # mirror_path_arg, registry_cert_arg, and fips_arg intentionally unquoted for word splitting
+  # shellcheck disable=SC2086 # registry_cert_arg, and fips_arg intentionally unquoted for word splitting
   ./hack/build-ove-image.sh \
     --pull-secret-file "${PULL_SECRET_FILE}" \
     --release-image-url "${release_image_url}" \
@@ -45,7 +38,6 @@ function build_ove_iso_script() {
     ${APPLIANCE_IMAGE:+--appliance-image "${APPLIANCE_IMAGE}"} \
     --dir "${asset_dir}" \
     ${fips_arg} \
-    ${mirror_path_arg} \
     ${registry_cert_arg}
 }
 
@@ -199,23 +191,17 @@ function create_agent_iso_no_registry() {
   release_image_url=$(get_release_image_url)
   echo "build_ove_iso will use release image ${release_image_url}"
 
-  # Prepare mirror and certificate arguments for script build method
-  local mirror_path_arg=""
+  # Provide the local registry certificate when the release image
+  # is hosted in the dev-scripts registry.
   local registry_cert_arg=""
-
-  if [[ "${MIRROR_IMAGES}" == "true" ]]; then
-    echo "Using pre-mirrored images from ${REGISTRY_DIR}"
-    mirror_path_arg="--mirror-path ${REGISTRY_DIR}"
-
-    # Add registry certificate if using custom registry
-    if is_custom_registry && [[ -f "${REGISTRY_DIR}/certs/${REGISTRY_CRT}" ]]; then
+  if [[ "${release_image_url%%/*}" == "${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}" ]] &&
+    [[ -f "${REGISTRY_DIR}/certs/${REGISTRY_CRT}" ]]; then
       registry_cert_arg="--registry-cert ${REGISTRY_DIR}/certs/${REGISTRY_CRT}"
-    fi
-  fi
+  fi  
 
   # Build OVE ISO using selected method
   if [[ "${AGENT_ISO_NO_REGISTRY_BUILD_METHOD}" == "script" ]]; then
-    build_ove_iso_script "${asset_dir}" "${release_image_url}" "${mirror_path_arg}" "${registry_cert_arg}" "${ocp_version}"
+    build_ove_iso_script "${asset_dir}" "${release_image_url}" "${registry_cert_arg}" "${ocp_version}"
   else
     # Only the script method can produce a FIPS ISO; the container method has
     # no way to pass --fips through the Dockerfile. Fail rather than hand back

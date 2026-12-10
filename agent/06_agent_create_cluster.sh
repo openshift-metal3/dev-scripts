@@ -893,14 +893,15 @@ case "${AGENT_E2E_TEST_BOOT_MODE}" in
         cleanup_diskspace_agent_iso_noregistry "${asset_dir}"
       fi
 
-      # Clean up registry data to save disk space after ISO is created
-      if [[ "${MIRROR_IMAGES}" == "true" ]]; then
-        echo "Cleaning up registry data at ${REGISTRY_DIR} to save disk space"
-        sudo rm -rf "${REGISTRY_DIR}/data"
-        echo "Registry data cleanup complete"
-      fi
+      # The local registry is only needed during the OVE ISO build.
+      # Stop it before booting the nodes to prevent any accidental
+      # dependency on the external registry during installation.
+      if use_registry "podman"; then
+        echo "Stopping the local registry before OVE installation"
+        sudo podman stop registry
+      fi      
     fi
-
+ 
     attach_agent_iso_no_registry master "$NUM_MASTERS"
     attach_agent_iso_no_registry worker "$NUM_WORKERS"
     attach_agent_iso_no_registry arbiter "$NUM_ARBITERS"

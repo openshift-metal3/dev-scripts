@@ -79,6 +79,15 @@ set -x
 #
 #export OPENSHIFT_VERSION=4.12
 
+# CUSTOM_PAYLOAD_BUILD_METHOD -
+# Define the method used to build a new local release.
+# Choices: manual, oc-adm
+# Default: manual
+# NOTE: The default (manual) method reuses the legacy approach
+# NOTE: The oc-adm method does not require mirroring the entire payload
+#
+# export CUSTOM_PAYLOAD_BUILD_METHOD=oc-adm
+
 # *_LOCAL_IMAGE -
 # Use <NAME>_LOCAL_IMAGE to build or use copy of container images locally e.g.
 #

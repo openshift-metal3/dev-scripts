@@ -104,6 +104,9 @@ export OC_MIRROR_TO_FILE=${OC_MIRROR_TO_FILE:-}
 # file containing auths for oc-mirror
 export DOCKER_CONFIG_FILE=${DOCKER_CONFIG_FILE:-$HOME/.docker/config.json}
 
+# identify the approach to build the custom OCP payload, either 'manual' or 'oc-adm'
+export CUSTOM_PAYLOAD_BUILD_METHOD=${CUSTOM_PAYLOAD_BUILD_METHOD:-manual}
+
 # Setup up a local proxy for installation
 export INSTALLER_PROXY=${INSTALLER_PROXY:-}
 export INSTALLER_PROXY_PORT=${INSTALLER_PROXY_PORT:-8215}
@@ -791,6 +794,17 @@ if [[ "${MIRROR_IMAGES,,}" != "false" ]] && [[ "${MIRROR_IMAGES,,}" == "true" ||
        # prepare_images.sh requires tag to be 'latest'
        export OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}/${LOCAL_IMAGE_URL_SUFFIX}:latest"
    fi
+fi
+
+# Custom OVE payloads assembled with "oc adm release new" do not
+# require release mirroring, but still need a local destination.
+if [[ "${AGENT_E2E_TEST_BOOT_MODE:-}" == "ISO_NO_REGISTRY" &&
+      "${CUSTOM_PAYLOAD_BUILD_METHOD}" == "oc-adm" ]] &&
+    env | grep -q '_LOCAL_REPO='; then
+
+    export MIRROR_IMAGES=false
+    export ENABLE_LOCAL_REGISTRY=true
+    export OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}/openshift/release-images:${OPENSHIFT_RELEASE_TAG}"
 fi
 
 export AGENT_TEST_CASES=${AGENT_TEST_CASES:-}
