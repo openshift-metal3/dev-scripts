@@ -15,69 +15,19 @@ source "$SCRIPTDIR/oc_mirror.sh"
 
 # Function definitions
 
-# Prepares the registry directory structure for the OpenShift appliance builder.
-#
-# When building OVE ISOs with mirror-path support, the appliance expects a specific
-# directory layout with pre-mirrored registry data and oc-mirror output files. This
-# function organizes the registry directory created by setup_release_mirror() into
-# the format expected by the appliance builder.
-#
-# Directory structure created:
-#   REGISTRY_DIR/
-#     ├── cache/<version>-<arch>/     # Where appliance will write the ISO
-#     ├── data/                        # Pre-mirrored registry data (from oc-mirror)
-#     ├── working-dir/                 # oc-mirror YAML files (IDMS, CatalogSources)
-#     └── results-*/                   # oc-mirror mapping.txt
-#
-# The appliance uses this directory via the --mirror-path flag to skip running
-# oc-mirror during the build and instead use the pre-mirrored images directly.
-function prepare_registry_dir_for_appliance() {
-    echo "Preparing registry directory structure for appliance..."
+# Ensure that custom release images are published to the local registry only.
+function validate_local_release_destination() {
+    local registry="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}"
 
-    # Create the cache directory structure expected by appliance
-    # Appliance expects: mirror-path/cache/<version-arch> (ISO output)
-    # Appliance will read registry data directly from mirror-path/data
-
-    # Extract version from release image to create cache subdirectory
-    # Appliance creates cache dir in format: cache/<version>-<arch>
-    VERSION=$(skopeo inspect --authfile "${PULL_SECRET_FILE}" "docker://${OPENSHIFT_RELEASE_IMAGE}" | jq -r '.Labels["io.openshift.release"]')
-    ARCH=$(uname -m)
-    CACHE_SUBDIR="${VERSION}-${ARCH}"
-    mkdir -p "${REGISTRY_DIR}/cache/${CACHE_SUBDIR}"
-
-    # Copy YAML files and mapping.txt to registry directory so appliance can find them
-    if [[ -d ${WORKING_DIR}/working-dir ]]; then
-        cp -r "${WORKING_DIR}/working-dir" "${REGISTRY_DIR}/"
+    if [[ "${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE%%/*}" != "${registry}" ]]; then
+        echo "OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE must reference the local registry: ${registry}" >&2
+        exit 1
     fi
-
-    # Copy results directory containing mapping.txt
-    for results_dir in "${WORKING_DIR}"/results-*; do
-        if [[ -d "$results_dir" ]]; then
-            cp -r "$results_dir" "${REGISTRY_DIR}/"
-        fi
-    done
-
-    # Append IDMS entry for local dev-scripts registry to existing idms-oc-mirror.yaml
-    # This ensures the local registry can be accessed from the installed cluster
-    echo "Appending IDMS entry for local registry"
-
-    # Local dev-scripts registry
-    local local_registry="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}"
-
-    echo "Creating IDMS mapping: ${local_registry} -> ${local_registry}"
-
-    # Append mirror entry to existing IDMS file
-    cat >> "${REGISTRY_DIR}/working-dir/cluster-resources/idms-oc-mirror.yaml" << EOF
-  - mirrors:
-    - ${local_registry}
-    source: ${local_registry}
-EOF
-
-    echo "Custom registry IDMS entry appended to ${REGISTRY_DIR}/working-dir/cluster-resources/idms-oc-mirror.yaml"
-
-    echo "Registry directory prepared for appliance"
 }
 
+# Build and push custom component images to the local registry.
+# Return the overrides as an array of component=pullspec entries.
+#
 # To replace an image entry in the openshift release image, set <ENTRYNAME>_LOCAL_REPO so that:
 # - ENTRYNAME matches an uppercase version of the name in the release image with "-" converted to "_"
 # - The var value must point to an already locally cloned repo
@@ -93,7 +43,98 @@ EOF
 # export ASSISTED_SERVICE_LOCAL_REPO=~/git/assisted-service
 # export ASSISTED_SERVICE_DOCKERFILE=Dockerfile.assisted-service.ocp
 # export ASSISTED_SERVICE_IMAGE=agent-installer-api-server
+function build_local_images() {
+    local -n result=$1
 
+    local IMAGE_VAR IMAGE_REPO
+    local IMAGE_DOCKERFILE_NAME IMAGE_DOCKERFILE
+    local IMAGE_BUILD_ARG_VALUE IMAGE_BUILD_ARG
+    local FINAL_IMAGE_NAME FINAL_IMAGE
+    local NEWIMAGE NEWIMAGE_DIGEST NEWIMAGE_WITH_DIGEST
+    local -a BUILD_ARGS
+
+    result=()
+
+    for IMAGE_VAR in $REPO_OVERRIDES; do
+        IMAGE_REPO="${!IMAGE_VAR}"
+
+        if [[ ! -d "${IMAGE_REPO}" ]]; then
+            echo "The specified local repo ${IMAGE_VAR}=${IMAGE_REPO} does not exist" >&2
+            return 1
+        fi
+
+        NEWIMAGE="${LOCAL_REGISTRY_DNS_NAME}:${LOCAL_REGISTRY_PORT}/localimages/$(basename "${IMAGE_REPO}"):latest"
+
+        # Some repos need to build with a non-default Dockerfile name
+        IMAGE_DOCKERFILE_NAME=${IMAGE_VAR/_LOCAL_REPO}_DOCKERFILE
+        IMAGE_DOCKERFILE=${!IMAGE_DOCKERFILE_NAME:-}
+
+        if [[ -z "${IMAGE_DOCKERFILE}" ]]; then
+            for IMAGE_DOCKERFILE in Dockerfile.ocp Dockerfile; do
+                if [[ -f "${IMAGE_REPO}/${IMAGE_DOCKERFILE}" ]]; then
+                    break
+                fi
+            done
+        fi
+
+        # Resolve the Dockerfile path
+        if [[ "${IMAGE_DOCKERFILE}" != /* ]]; then
+            IMAGE_DOCKERFILE="${IMAGE_REPO}/${IMAGE_DOCKERFILE}"
+        fi
+
+        if [[ ! -f "${IMAGE_DOCKERFILE}" ]]; then
+            echo "Dockerfile ${IMAGE_DOCKERFILE} does not exist" >&2
+            return 1
+        fi
+
+        # Manage an additional build arg
+        IMAGE_BUILD_ARG_VALUE=${IMAGE_VAR/_LOCAL_REPO}_BUILD_ARG
+        IMAGE_BUILD_ARG=${!IMAGE_BUILD_ARG_VALUE:-}
+
+        BUILD_ARGS=()
+        if [[ -n "${IMAGE_BUILD_ARG}" ]]; then
+            BUILD_ARGS+=(--build-arg "${IMAGE_BUILD_ARG}")
+        fi
+
+        sudo podman build \
+            --network host \
+            --authfile "${PULL_SECRET_FILE}" \
+            -t "${NEWIMAGE}" \
+            -f "${IMAGE_DOCKERFILE}" \
+            "${BUILD_ARGS[@]}" \
+            "${IMAGE_REPO}"
+
+        sudo podman push \
+            --tls-verify=false \
+            --authfile "${PULL_SECRET_FILE}" \
+            "${NEWIMAGE}"
+
+        # Use a digest reference so that IDMS mirror rules apply
+        NEWIMAGE_DIGEST=$(sudo skopeo inspect \
+            --format '{{.Digest}}' \
+            --tls-verify=false \
+            --authfile "${PULL_SECRET_FILE}" \
+            "docker://${NEWIMAGE}")
+
+        NEWIMAGE_WITH_DIGEST="${NEWIMAGE%:*}@${NEWIMAGE_DIGEST}"
+
+        # Resolve the component name in the release payload
+        FINAL_IMAGE_NAME=${IMAGE_VAR/_LOCAL_REPO}_IMAGE
+        FINAL_IMAGE=${!FINAL_IMAGE_NAME:-}
+
+        if [[ -z "${FINAL_IMAGE}" ]]; then
+            FINAL_IMAGE=$(echo "${IMAGE_VAR/_LOCAL_REPO}" |
+                tr '[:upper:]_' '[:lower:]-')
+        fi
+
+        result+=("${FINAL_IMAGE}=${NEWIMAGE_WITH_DIGEST}")
+    done
+}
+
+# Build a custom release payload by replacing image references in the
+# original release manifests using a dynamically generated Dockerfile.
+# This method requires the original release images to be mirrored
+# to the local registry beforehand.
 function build_local_release() {
     # Sanity checks
     if [[ -z "${MIRROR_IMAGES}" || "${MIRROR_IMAGES,,}" == "false" ]]; then
@@ -101,61 +142,22 @@ function build_local_release() {
         exit 1
     fi
 
-    if [[ ! "$OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE" == *"$LOCAL_REGISTRY_DNS_NAME"* ]] ; then
-        echo "OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE mismatch, it must reference the local registry"
-        exit 1
-    fi
+    validate_local_release_destination
+
+    # Build new images
+    local -a overrides=()
+    build_local_images overrides
 
     # Prepare new release
     DOCKERFILE=$(mktemp --tmpdir "release-update--XXXXXXXXXX")
     _tmpfiles="$_tmpfiles $DOCKERFILE"
     echo "FROM $OPENSHIFT_RELEASE_IMAGE" > "$DOCKERFILE"
 
-    # Build new images
-    for IMAGE_VAR in $REPO_OVERRIDES ; do
+    local override FINAL_IMAGE NEWIMAGE_WITH_DIGEST OLDIMAGE
 
-        if [[ ! -d ${!IMAGE_VAR} ]]; then
-            echo "The specified local repo ${IMAGE_VAR}=${!IMAGE_VAR} does not exist"
-            exit 1
-        fi
-        cd "${!IMAGE_VAR}"
-
-        export "$IMAGE_VAR"="${!IMAGE_VAR##*/}:latest"
-        export "$IMAGE_VAR"="$LOCAL_REGISTRY_DNS_NAME:$LOCAL_REGISTRY_PORT/localimages/${!IMAGE_VAR}"
-
-        # Some repos need to build with a non-default Dockerfile name
-        IMAGE_DOCKERFILE_NAME=${IMAGE_VAR/_LOCAL_REPO}_DOCKERFILE
-        IMAGE_DOCKERFILE=${!IMAGE_DOCKERFILE_NAME:-}
-        if [[ -z "$IMAGE_DOCKERFILE" ]]; then
-            for IMAGE_DOCKERFILE in Dockerfile.ocp Dockerfile; do
-                if [[ -e "$IMAGE_DOCKERFILE" ]]; then
-                    break
-                fi
-            done
-        fi
-
-        # Manage an additional build arg
-        IMAGE_BUILD_ARG_VALUE=${IMAGE_VAR/_LOCAL_REPO}_BUILD_ARG
-        IMAGE_BUILD_ARG=${!IMAGE_BUILD_ARG_VALUE:-}
-
-        sudo podman build --network host --authfile "$PULL_SECRET_FILE" -t "${!IMAGE_VAR}" -f "$IMAGE_DOCKERFILE" --build-arg "${IMAGE_BUILD_ARG}" .
-        cd -
-        sudo podman push --tls-verify=false --authfile "$PULL_SECRET_FILE" "${!IMAGE_VAR}" "${!IMAGE_VAR}"
-
-        # Use a digest reference instead of a tag so that IDMS mirror rules apply.
-        # IDMS (ImageDigestMirrorSet) only redirects digest-based image references;
-        # tag-based references are ignored (oc warns: "--idms-file only applies to
-        # images referenced by digest"). Without a digest, oc bypasses the IDMS and
-        # tries to pull directly from the source registry (virthost:5000) instead of
-        # the appliance's embedded local registry (registry.appliance.openshift.com:22625).
-        NEWIMAGE_DIGEST=$(sudo skopeo inspect --format '{{.Digest}}' --tls-verify=false --authfile "$PULL_SECRET_FILE" "docker://${!IMAGE_VAR}")
-        NEWIMAGE_WITH_DIGEST="${!IMAGE_VAR%:*}@${NEWIMAGE_DIGEST}"
-
-        FINAL_IMAGE_NAME=${IMAGE_VAR/_LOCAL_REPO}_IMAGE
-        FINAL_IMAGE=${!FINAL_IMAGE_NAME:-}
-        if [[ -z "$FINAL_IMAGE" ]]; then
-            FINAL_IMAGE=$(echo "${IMAGE_VAR/_LOCAL_REPO}" | tr '[:upper:]_' '[:lower:]-')
-        fi
+    for override in "${overrides[@]}"; do
+        FINAL_IMAGE="${override%%=*}"
+        NEWIMAGE_WITH_DIGEST="${override#*=}"
 
         OLDIMAGE=$(sudo podman run --rm --authfile "$PULL_SECRET_FILE" "$OPENSHIFT_RELEASE_IMAGE" image "$FINAL_IMAGE")
         echo "RUN sed -i 's%$OLDIMAGE%${NEWIMAGE_WITH_DIGEST}%g' /release-manifests/*" >> "$DOCKERFILE"
@@ -167,6 +169,53 @@ function build_local_release() {
         sudo podman push --tls-verify=false --authfile "$PULL_SECRET_FILE" "$OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE" "$OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE"
     fi
 }
+
+# Work around a limitation in "oc adm release new" when the CVO
+# image is referenced by a manifest list rather than by the
+# architecture-specific image manifest.
+# Preserve the base image used to build the original release.
+function resolve_release_base_image() {
+    local cvo_image base_digest
+
+    cvo_image=$(oc adm release info \
+        --registry-config "${PULL_SECRET_FILE}" \
+        --image-for=cluster-version-operator \
+        "${OPENSHIFT_RELEASE_IMAGE}")
+
+    base_digest=$(skopeo inspect \
+        --no-tags \
+        --authfile "${PULL_SECRET_FILE}" \
+        "docker://${OPENSHIFT_RELEASE_IMAGE}" |
+        jq -er '.Labels["io.openshift.release.base-image-digest"]')
+
+    echo "${cvo_image%@*}@${base_digest}"
+}
+
+# Build a custom release payload using "oc adm release new", without
+# requiring a full release mirror.
+# Only custom component images and the resulting release image are pushed
+# to the local registry. Unmodified components retain their original
+# image references.
+function build_local_release_with_oc() {
+    validate_local_release_destination
+
+    # Build new images
+    local -a overrides=()
+    build_local_images overrides
+
+    # Resolve the base image of the release
+    local base_image
+    base_image=$(resolve_release_base_image)
+
+    # Assemble and publish the new release in the local registry
+    oc adm release new \
+        --registry-config "${PULL_SECRET_FILE}" \
+        --from-release "${OPENSHIFT_RELEASE_IMAGE}" \
+        --to-image-base "${base_image}" \
+        --to-image "${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE}" \
+        "${overrides[@]}"
+}
+
 
 # Main execution
 
@@ -196,14 +245,20 @@ REPO_OVERRIDES=$(get_repo_overrides)
 export REPO_OVERRIDES
 
 # Skip the step in case of no overrides
-if [[ ! -z "${REPO_OVERRIDES}" ]] ; then
-    build_local_release
+if [[ -n "${REPO_OVERRIDES}" ]] ; then
+    case "${CUSTOM_PAYLOAD_BUILD_METHOD}" in
+        oc-adm)
+            build_local_release_with_oc
+            ;;
+        manual)
+            build_local_release
+            ;;
+        *)
+            echo "Unsupported CUSTOM_PAYLOAD_BUILD_METHOD: ${CUSTOM_PAYLOAD_BUILD_METHOD}" >&2
+            exit 1
+            ;;
+    esac
 
     # Extract openshift-install from the newly built release image, in case it was updated
     extract_command "${OPENSHIFT_INSTALLER_CMD}" "${OPENSHIFT_INSTALL_RELEASE_IMAGE_OVERRIDE}" "${OCP_DIR}"
-fi
-
-# Prepare registry directory for appliance if using ISO_NO_REGISTRY
-if [[ "${MIRROR_IMAGES}" == "true" && "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ]]; then
-    prepare_registry_dir_for_appliance
 fi
