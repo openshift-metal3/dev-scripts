@@ -62,11 +62,7 @@ function early_deploy_validation() {
 
     early_either_validation
     early_bgp_vip_validation
-
-    if [ -n "$EXTERNAL_DNS" ] && [ -z "$EXTERNAL_LOADBALANCER" ]; then
-        error "EXTERNAL_DNS requires EXTERNAL_LOADBALANCER to be set as well"
-        exit 1
-    fi
+    early_external_dns_validation
 
     if [ ! -s "${PERSONAL_PULL_SECRET}" ] && [ "${OPENSHIFT_RELEASE_TYPE}" != "okd" ]; then
         error "${PERSONAL_PULL_SECRET} is missing or empty"
@@ -119,6 +115,28 @@ function early_bgp_vip_validation() {
             ;;
         *)
             error "BGP_VIP_MANAGEMENT requires the BGPBasedVIPManagement feature gate; set FEATURE_SET=TechPreviewNoUpgrade or DevPreviewNoUpgrade (or CustomNoUpgrade with the gate enabled)"
+            exit 1
+            ;;
+    esac
+}
+
+function early_external_dns_validation() {
+    if [ -z "$EXTERNAL_DNS" ]; then
+        return 0
+    fi
+    if [ -z "$EXTERNAL_LOADBALANCER" ]; then
+        error "EXTERNAL_DNS requires EXTERNAL_LOADBALANCER to be set as well"
+        exit 1
+    fi
+    if [[ "${BOOTSTRAP_IN_PLACE:-false}" == "true" ]]; then
+        error "EXTERNAL_DNS is not supported with BOOTSTRAP_IN_PLACE; dnsRecordsType is only rendered for the baremetal platform, not platform: none"
+        exit 1
+    fi
+    case "${FEATURE_SET:-}" in
+        TechPreviewNoUpgrade|DevPreviewNoUpgrade|CustomNoUpgrade)
+            ;;
+        *)
+            error "EXTERNAL_DNS requires the OnPremDNSRecords feature gate; set FEATURE_SET=TechPreviewNoUpgrade or DevPreviewNoUpgrade (or CustomNoUpgrade with the gate enabled)"
             exit 1
             ;;
     esac
