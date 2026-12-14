@@ -178,16 +178,17 @@ fi
 export AGENT_VALID_TEST_CASES="bad_dns agent_tui_static_ip verify_static_ips"
 
 # has_agent_test_case <name> - succeed if <name> is exactly one of the
-# comma-separated AGENT_TEST_CASES entries (whitespace is ignored and newlines
-# count as commas). The match is case-sensitive even under the caller's
-# nocasematch.
+# comma-separated AGENT_TEST_CASES entries (leading and trailing whitespace is
+# ignored and newlines count as commas, as in agent-config_yaml.j2). The match
+# is case-sensitive even under the caller's nocasematch.
 function has_agent_test_case() {
     local entry entries restore rc=1 cases=${AGENT_TEST_CASES:-}
     restore=$(shopt -p nocasematch || true)
     shopt -u nocasematch
     IFS=, read -ra entries <<< "${cases//$'\n'/,}"
     for entry in "${entries[@]}"; do
-        if [[ "${entry//[[:space:]]/}" == "$1" ]]; then
+        read -r entry <<< "${entry}"
+        if [[ "${entry}" == "$1" ]]; then
             rc=0
             break
         fi
@@ -202,7 +203,7 @@ function validate_agent_test_cases() {
     local entry entries cases=${AGENT_TEST_CASES:-}
     IFS=, read -ra entries <<< "${cases//$'\n'/,}"
     for entry in "${entries[@]}"; do
-        entry="${entry//[[:space:]]/}"
+        read -r entry <<< "${entry}"
         [[ -z "${entry}" ]] && continue
         if ! AGENT_TEST_CASES="${AGENT_VALID_TEST_CASES// /,}" has_agent_test_case "${entry}"; then
             echo "ERROR: unknown AGENT_TEST_CASES entry '${entry}'; valid: ${AGENT_VALID_TEST_CASES// /, }"

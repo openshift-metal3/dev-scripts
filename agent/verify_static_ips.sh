@@ -107,12 +107,12 @@ function verify_node_static_ip() {
 
     actual=""
     for (( i=1; i<=10; i++ )); do
-        actual=$(${SSH} "core@${ip}" hostname 2>/dev/null) && [[ -n "${actual}" ]] && break
+        actual=$(timeout 30 ${SSH} "core@${ip}" hostname 2>/dev/null) && [[ -n "${actual}" ]] && break
         actual=""
         echo "Waiting for ${name} to answer ssh at ${ip} (attempt ${i}/10)"
         sleep 30
     done
-    if [[ "${actual%%.*}" != "${name}" ]]; then
+    if [[ "${actual}" != "${name}" && "${actual%%.*}" != "${name}" ]]; then
         echo "ERROR: verify_static_ips: ${name} at ${ip}: expected hostname ${name}, got '${actual}'"
         return 1
     fi
@@ -132,16 +132,16 @@ function verify_node_iscsi() {
     mac="$(iscsi_nic_mac "${node_type}" "${node_num}")" || return 1
     nic_ip="$(iscsi_nic_ip "${node_type}" "${node_num}")" || return 1
 
-    sessions=$(${SSH} "core@${ip}" sudo iscsiadm -m session 2>&1) || true
+    sessions=$(timeout 30 ${SSH} "core@${ip}" sudo iscsiadm -m session 2>&1) || true
     if [[ "${sessions}" != *"${iqn}"* ]]; then
         echo "ERROR: verify_static_ips: ${name} has no iSCSI session to ${iqn}, got '${sessions}'"
         return 1
     fi
 
-    nic=$(${SSH} "core@${ip}" ip -o link | awk -v mac="${mac}" 'index(tolower($0), mac) {sub(/:$/, "", $2); print $2; exit}') || true
+    nic=$(timeout 30 ${SSH} "core@${ip}" ip -o link | awk -v mac="${mac}" 'index(tolower($0), mac) {sub(/:$/, "", $2); print $2; exit}') || true
     addr=""
     if [[ -n "${nic}" ]]; then
-        addr=$(${SSH} "core@${ip}" ip -o -4 addr show dev "${nic}") || true
+        addr=$(timeout 30 ${SSH} "core@${ip}" ip -o -4 addr show dev "${nic}") || true
     fi
     if [[ "${addr}" != *"inet ${nic_ip}/"* ]]; then
         echo "ERROR: verify_static_ips: ${name} iSCSI NIC '${nic}' (${mac}) expected ${nic_ip}, got '${addr}'"
