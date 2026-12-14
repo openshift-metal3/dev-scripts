@@ -47,7 +47,11 @@ function iscsi_nic_mac() {
         master)  base=0 ;;
         arbiter) base=64 ;;
         worker)  base=128 ;;
-        *)       base=192 ;;
+        extraworker) base=192 ;;
+        *)
+            echo "ERROR: iscsi_nic_mac: unknown node type '${node_type}'" >&2
+            return 1
+            ;;
     esac
     printf '52:54:00:91:45:%02x' $((base + node_num))
 }
@@ -63,7 +67,11 @@ function iscsi_nic_ip() {
         master)  offset=0 ;;
         arbiter) offset=${NUM_MASTERS} ;;
         worker)  offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0})) ;;
-        *)       offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+        extraworker) offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+        *)
+            echo "ERROR: iscsi_nic_ip: unknown node type '${node_type}'" >&2
+            return 1
+            ;;
     esac
     echo "${ISCSI_NETWORK_SUBNET}.$((20 + offset + node_num))"
 }

@@ -129,8 +129,8 @@ function verify_node_iscsi() {
     name="$(printf "$(verify_hostname_format "${node_type}")" "${node_num}")"
     ip="$(expected_static_ip "${node_type}" "${node_num}")" || return 1
     iqn="${ISCSI_INITIATOR_BASE}:${node_type}-${node_num}"
-    mac="$(iscsi_nic_mac "${node_type}" "${node_num}")"
-    nic_ip="$(iscsi_nic_ip "${node_type}" "${node_num}")"
+    mac="$(iscsi_nic_mac "${node_type}" "${node_num}")" || return 1
+    nic_ip="$(iscsi_nic_ip "${node_type}" "${node_num}")" || return 1
 
     sessions=$(${SSH} "core@${ip}" sudo iscsiadm -m session 2>&1) || true
     if [[ "${sessions}" != *"${iqn}"* ]]; then

@@ -12,7 +12,9 @@ function agent_add_iscsi_network_to_domain() {
      local node_num=${4}
 
      # add the iscsi network, with the MAC that agent-config.yaml was rendered with
-     sudo virt-xml "${domain_name}" --add-device --network network=${ISCSI_NETWORK},model=virtio,"boot_order=1",mac="$(iscsi_nic_mac "${node_type}" "${node_num}")"
+     local iscsi_mac
+     iscsi_mac=$(iscsi_nic_mac "${node_type}" "${node_num}")
+     sudo virt-xml "${domain_name}" --add-device --network network=${ISCSI_NETWORK},model=virtio,"boot_order=1",mac="${iscsi_mac}"
 
      # add the hostname binding so that the host can resolve the 'hostname' variable in pxe file
      host_mac=$(sudo virsh domiflist  "${domain_name}" | grep ${ISCSI_NETWORK} | awk '{print $5}')

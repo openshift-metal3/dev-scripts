@@ -123,8 +123,11 @@ function configure_node() {
     fi
     AGENT_NODES_MACS+=("$node_mac")
     # One entry per host, aligned with AGENT_NODES_HOSTNAMES
-    AGENT_NODES_ISCSI_MACS+=("$(iscsi_nic_mac "$node_type" "$node_num")")
-    AGENT_NODES_ISCSI_IPS+=("$(iscsi_nic_ip "$node_type" "$node_num")")
+    local iscsi_mac iscsi_ip
+    iscsi_mac=$(iscsi_nic_mac "$node_type" "$node_num")
+    iscsi_ip=$(iscsi_nic_ip "$node_type" "$node_num")
+    AGENT_NODES_ISCSI_MACS+=("$iscsi_mac")
+    AGENT_NODES_ISCSI_IPS+=("$iscsi_ip")
     if [[ "$node_type" == "master" ]]; then
       AGENT_MASTER_MACS+=("$node_mac")
     fi
