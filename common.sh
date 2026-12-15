@@ -337,6 +337,9 @@ export REDFISH_EMULATOR_IGNORE_BOOT_DEVICE="${REDFISH_EMULATOR_IGNORE_BOOT_DEVIC
 # Which docker registry image should we use?
 export DOCKER_REGISTRY_IMAGE=${DOCKER_REGISTRY_IMAGE:-"quay.io/libpod/registry:2.8"}
 
+# haproxy image for the external load balancer (EXTERNAL_LOADBALANCER / agent UserManaged LB)
+export EXTLB_HAPROXY_IMAGE=${EXTLB_HAPROXY_IMAGE:-"quay.io/openshift/origin-haproxy-router@sha256:e7768fb68a40c9465c8bf7da13aca3b3250d456fdcb84ef2725caa3ade58cbc6"}
+
 export KUBECONFIG="${SCRIPTDIR}/ocp/$CLUSTER_NAME/auth/kubeconfig"
 
 # Use a cloudy ssh that doesn't do Host Key checking
@@ -440,6 +443,8 @@ if [ -n "$EXTERNAL_LOADBALANCER" ] && [ -z "$ENABLE_BOOTSTRAP_STATIC_IP" ]; then
   error "EXTERNAL_LOADBALANCER requires ENABLE_BOOTSTRAP_STATIC_IP to be set as well"
   exit 1
 fi
+
+export EXTERNAL_DNS=${EXTERNAL_DNS:-}
 
 # shellcheck disable=SC1091
 source /etc/os-release

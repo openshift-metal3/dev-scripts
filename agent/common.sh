@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euxo pipefail
 
+# Internal marker: this deploy is agent-based. Set here because agent/common.sh is
+# sourced only by the agent entrypoints, never by the classic IPI flow. Used to
+# gate agent-vs-classic behaviour in the shared validation.sh.
+export AGENT_INSTALL=true
+
 export AGENT_STATIC_IP_NODE0_ONLY=${AGENT_STATIC_IP_NODE0_ONLY:-"false"}
 export AGENT_NMSTATE_DHCP=${AGENT_NMSTATE_DHCP:-"false"}
 
