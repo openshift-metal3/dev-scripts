@@ -124,6 +124,10 @@ function early_external_dns_validation() {
     if [ -z "$EXTERNAL_DNS" ]; then
         return 0
     fi
+    if [[ "${AGENT_INSTALL:-false}" == "true" ]]; then
+        echo "WARNING: EXTERNAL_DNS is not supported on agent-based installs (dnsRecordsType is only rendered for the classic baremetal install-config); ignoring EXTERNAL_DNS."
+        return 0
+    fi
     if [ -z "$EXTERNAL_LOADBALANCER" ]; then
         error "EXTERNAL_DNS requires EXTERNAL_LOADBALANCER to be set as well"
         exit 1

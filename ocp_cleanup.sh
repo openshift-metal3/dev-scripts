@@ -20,6 +20,9 @@ fi
 
 sudo rm -rf "/etc/NetworkManager/dnsmasq.d/openshift-${CLUSTER_NAME}.conf"
 
+# Remove the external load balancer container (EXTERNAL_LOADBALANCER)
+sudo podman rm -f extlb || true
+
 # Cleanup ssh keys for baremetal network
 if [ -f "$HOME/.ssh/known_hosts" ]; then
     EXT_SUB_V4=$(echo "${EXTERNAL_SUBNET_V4}" | cut -d"/" -f1 | sed "s/0$//")

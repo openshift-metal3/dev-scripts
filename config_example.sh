@@ -556,8 +556,11 @@ set -x
 # Requires EXTERNAL_LOADBALANCER (and therefore single stack and
 # ENABLE_BOOTSTRAP_STATIC_IP), since External records are only allowed with a
 # UserManaged load balancer. Until the OnPremDNSRecords feature gate is enabled
-# by default, a FEATURE_SET that enables it (TechPreviewNoUpgrade or
-# DevPreviewNoUpgrade) is also required.
+# by default, a FEATURE_SET that enables it (TechPreviewNoUpgrade,
+# DevPreviewNoUpgrade, or CustomNoUpgrade with the gate enabled) is also required.
+# This is only rendered for the classic baremetal IPI install-config: it is not
+# supported with BOOTSTRAP_IN_PLACE (platform: none / SNO) and is ignored on
+# agent-based installs.
 # export EXTERNAL_DNS=1
 
 # ADDN_DNS -

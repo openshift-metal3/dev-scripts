@@ -104,7 +104,9 @@ backend ironic
     server bootstrap ${bootstrap}:6385 check check-ssl inter 30s fall 2 rise 3 verify none
 EOF
 
-sudo podman run -d --pull=missing --net host --name extlb -v "${WORKING_DIR}:/etc/haproxy:ro,z" --entrypoint /usr/sbin/haproxy quay.io/openshift/origin-haproxy-router@sha256:e7768fb68a40c9465c8bf7da13aca3b3250d456fdcb84ef2725caa3ade58cbc6 -f /etc/haproxy/haproxy.cfg
+# Remove any pre-existing container so a retry picks up the current image and mounts.
+sudo podman rm -f extlb || true
+sudo podman run -d --pull=missing --net host --name extlb -v "${WORKING_DIR}:/etc/haproxy:ro,z" --entrypoint /usr/sbin/haproxy "${EXTLB_HAPROXY_IMAGE}" -f /etc/haproxy/haproxy.cfg
 
 sleep 5
 
