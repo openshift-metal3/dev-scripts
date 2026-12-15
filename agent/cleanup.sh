@@ -33,7 +33,7 @@ if [[ -d ${BOOT_SERVER_DIR} ]]; then
    rm -rf "${BOOT_SERVER_DIR}"
 fi
 
-sudo podman rm -f extlb || true
+sudo podman rm -f "extlb-${CLUSTER_NAME}" || true
 sudo rm "${WORKING_DIR}"/haproxy.* || true
 sudo firewall-cmd --zone libvirt --remove-port=${MACHINE_CONFIG_SERVER_PORT}/tcp
 sudo firewall-cmd --zone libvirt --remove-port=${KUBE_API_PORT}/tcp

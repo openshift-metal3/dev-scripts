@@ -105,8 +105,8 @@ backend ironic
 EOF
 
 # Remove any pre-existing container so a retry picks up the current image and mounts.
-sudo podman rm -f extlb || true
-sudo podman run -d --pull=missing --net host --name extlb -v "${WORKING_DIR}:/etc/haproxy:ro,z" --entrypoint /usr/sbin/haproxy "${EXTLB_HAPROXY_IMAGE}" -f /etc/haproxy/haproxy.cfg
+sudo podman rm -f "extlb-${CLUSTER_NAME}" || true
+sudo podman run -d --pull=missing --net host --name "extlb-${CLUSTER_NAME}" -v "${WORKING_DIR}:/etc/haproxy:ro,z" --entrypoint /usr/sbin/haproxy "${EXTLB_HAPROXY_IMAGE}" -f /etc/haproxy/haproxy.cfg
 
 sleep 5
 
