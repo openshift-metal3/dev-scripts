@@ -501,7 +501,7 @@ export AGENT_WAIT_FOR_INSTALL_COMPLETE=${AGENT_WAIT_FOR_INSTALL_COMPLETE:-true}
 # Agent specific configuration
 
 function invalidAgentValue() {
-  printf "Found invalid value \"%s\" for AGENT_E2E_TEST_SCENARIO. Supported values: 'COMPACT_IPXX', 'HA_IPXX', 'SNO_IPXX', 'TNA_IPXX', '4CONTROL_IPXX', or '5CONTROL_IPXX', where XX is 'V4', 'V6', or 'V4V6'" "${AGENT_E2E_TEST_SCENARIO}"
+  printf "Found invalid value \"%s\" for AGENT_E2E_TEST_SCENARIO. Supported values: 'COMPACT_IPXX', 'HA_IPXX', 'SNO_IPXX', 'TNA_IPXX', 'CP2DUAL1_IPXX', '4CONTROL_IPXX', or '5CONTROL_IPXX', where XX is 'V4', 'V6', or 'V4V6'" "${AGENT_E2E_TEST_SCENARIO}"
   exit 1
 }
 
@@ -555,6 +555,20 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
           export MASTER_DISK=${MASTER_DISK:-100}
           export MASTER_MEMORY=${MASTER_MEMORY:-24576}
           export NUM_WORKERS=0
+          ;;
+      "CP2DUAL1" )
+          export NUM_MASTERS=3
+          export MASTER_VCPU=${MASTER_VCPU:-4}
+          export MASTER_DISK=${MASTER_DISK:-100}
+          export MASTER_MEMORY=${MASTER_MEMORY:-32768}
+          export NUM_WORKERS=0
+          # How many of the masters stay schedulable (dual-role); the rest are
+          # tainted node-role.kubernetes.io/master=:NoSchedule post-install
+          export NUM_SCHEDULABLE_MASTERS=${NUM_SCHEDULABLE_MASTERS:-1}
+          if (( NUM_SCHEDULABLE_MASTERS < 1 )) || (( NUM_SCHEDULABLE_MASTERS >= NUM_MASTERS )); then
+            echo "Found invalid value \"${NUM_SCHEDULABLE_MASTERS}\" for NUM_SCHEDULABLE_MASTERS. It must be >= 1 and < NUM_MASTERS (${NUM_MASTERS})."
+            exit 1
+          fi
           ;;
       "COMPACT" )
           export NUM_MASTERS=3
@@ -647,7 +661,7 @@ if [[ ! -z ${AGENT_E2E_TEST_SCENARIO} ]]; then
     # Increase disk storage requirements for NoRegistryClusterInstall aka agent OVE ISO
     # Large storage size is used to catch any regression related to https://issues.redhat.com/browse/OCPBUGS-76382.
     case "$SCENARIO" in
-      "SNO"|"COMPACT"|"HA"|"5CONTROL"|"4CONTROL" )
+      "SNO"|"COMPACT"|"HA"|"5CONTROL"|"4CONTROL"|"CP2DUAL1" )
           if ((MASTER_DISK < 300)); then
             export MASTER_DISK=300
           fi

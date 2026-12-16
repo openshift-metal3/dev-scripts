@@ -1085,10 +1085,26 @@ set -x
 # - SNOMIN_IPV6
 # - SNOMIN_IPV4_DHCP
 # - SNOMIN_IPV6_DHCP
+# - CP2DUAL1_IPV4
+# - CP2DUAL1_IPV6
+# - CP2DUAL1_IPV4_DHCP
+# - CP2DUAL1_IPV6_DHCP
 # When set, the code internally sets other low level details such as disk size, memory, number of masters and workers,
 # cpu and ip stack.
 # This config variable is used only by the agent based installer and is required.
 # export AGENT_E2E_TEST_SCENARIO=COMPACT_IPV4_DHCP
+
+# NUM_SCHEDULABLE_MASTERS -
+# Type: number. Default: 1. Used only with the CP2DUAL1 agent scenario.
+# Installs a compact cluster (3 masters, 0 workers, controlPlaneTopology=HighlyAvailable,
+# infrastructureTopology=SingleReplica) and then taints
+# node-role.kubernetes.io/master=:NoSchedule on NUM_MASTERS - NUM_SCHEDULABLE_MASTERS
+# masters, leaving only NUM_SCHEDULABLE_MASTERS dual-role (schedulable) masters.
+# The schedulers.config.openshift.io/cluster CR is set to managementState:Unmanaged
+# before the taints are applied, because with mastersSchedulable:true (the compact
+# default) the kube-scheduler operator strips the master taint from every master,
+# and with mastersSchedulable:false it taints all of them.
+#export NUM_SCHEDULABLE_MASTERS=1
 
 # Uncomment the following line to deploy the MCE operator, and to automatically import the current cluster as the hub cluster
 # export AGENT_DEPLOY_MCE=true
