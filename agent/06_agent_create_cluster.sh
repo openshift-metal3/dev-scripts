@@ -1017,3 +1017,8 @@ if [[ -n "${MIRROR_IMAGES}" && "${MIRROR_IMAGES,,}" != "false" ]]; then
   oc patch OperatorHub cluster --type json \
       -p '[{"op": "add", "path": "/spec/disableAllDefaultSources", "value": true}]'
 fi
+
+# CP2DUAL1 scenario setup: taint the non-schedulable masters. Runs here so the
+# topology the scenario describes is in place when cluster creation finishes;
+# 08_agent_post_install_validation.sh only validates it.
+cp2dual1_setup

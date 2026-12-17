@@ -205,3 +205,30 @@ function getAgentISOBuilderImage() {
 function get_repo_overrides() {
     env | grep '_LOCAL_REPO=' | grep -o '^[^=]*' || true
 }
+
+# CP2DUAL1 scenario setup: make NUM_MASTERS - NUM_SCHEDULABLE_MASTERS masters
+# pure control-plane nodes by tainting them node-role.kubernetes.io/master=:NoSchedule,
+# leaving only the first NUM_SCHEDULABLE_MASTERS masters schedulable (dual-role).
+# While spec.mastersSchedulable is true (the installer default for compact, since
+# there are no compute nodes), the cluster-kube-scheduler-operator reconciliation
+# (makeMasterNodeSchedulable) strips the master NoSchedule taint from every master
+# node, so taints applied here would not persist. Setting mastersSchedulable:false
+# instead would taint *all* masters, including the one that must stay schedulable.
+# Freeze the operator's reconciliation by setting its CR to Unmanaged before
+# applying the taints.
+# Restore with: oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Managed"}}'
+function cp2dual1_setup() {
+    if [[ "${SCENARIO:-}" != "CP2DUAL1" ]] || [[ -z ${NUM_SCHEDULABLE_MASTERS:-} ]]; then
+        return 0
+    fi
+
+    oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Unmanaged"}}'
+
+    mapfile -t master_nodes < <(oc get nodes --selector=node-role.kubernetes.io/master -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)
+
+    tainted_nodes=( "${master_nodes[@]:$NUM_SCHEDULABLE_MASTERS}" )
+
+    for node in "${tainted_nodes[@]}"; do
+        oc adm taint nodes "$node" node-role.kubernetes.io/master=:NoSchedule || true
+    done
+}

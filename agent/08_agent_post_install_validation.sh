@@ -42,35 +42,14 @@ if (( NUM_MASTERS != installed_control_plane_nodes )); then
   exit 1
 fi
 
-# CP2DUAL1 scenario: taint all masters except the first NUM_SCHEDULABLE_MASTERS
-# so they become pure control-plane nodes (no user or infra workloads land on
-# them). Cluster still reports controlPlaneTopology=HighlyAvailable and
-# infrastructureTopology=SingleReplica as computed at install time (compact).
+# CP2DUAL1 scenario validation: every master except the first
+# NUM_SCHEDULABLE_MASTERS must carry the node-role.kubernetes.io/master=:NoSchedule
+# taint. The taints are applied by cp2dual1_setup in 06_agent_create_cluster.sh;
+# this only verifies that they are in place and that they persisted after the
+# scheduler operator reconciliation settled.
 if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]]; then
-  # While spec.mastersSchedulable is true (the installer default for compact,
-  # since there are no compute nodes), the cluster-kube-scheduler-operator
-  # reconciliation (makeMasterNodeSchedulable) strips
-  # node-role.kubernetes.io/master=:NoSchedule from every master node, so
-  # taints applied here would not persist. Setting mastersSchedulable:false
-  # instead would taint *all* masters, including the one that must stay
-  # schedulable. Freeze the operator's reconciliation by setting its CR to
-  # Unmanaged before applying the taints.
-  # Restore with: oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Managed"}}'
-  oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Unmanaged"}}'
-
-  mapfile -t master_nodes < <(oc get nodes --selector=node-role.kubernetes.io/master -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)
-
-  tainted_nodes=( "${master_nodes[@]:$NUM_SCHEDULABLE_MASTERS}" )
-
   taint_count=$(( NUM_MASTERS - NUM_SCHEDULABLE_MASTERS ))
 
-  for node in "${tainted_nodes[@]}"; do
-    oc adm taint nodes "$node" node-role.kubernetes.io/master=:NoSchedule || true
-  done
-
-  # Validation: exactly taint_count masters carry the master NoSchedule taint.
-  # Re-check over a settle period so that a late scheduler-operator
-  # reconciliation that removed the taints cannot pass unnoticed.
   taint_check() {
     local actual_tainted
     actual_tainted=$(oc get nodes --selector=node-role.kubernetes.io/master -o json | \
@@ -79,15 +58,24 @@ if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]];
   }
 
   settle_attempts=0
-  until taint_check || (( settle_attempts >= 6 )); do
-    (( settle_attempts += 1 ))
+  stable_checks=0
+  # Require the taint state to hold consistently over a 60s settle window
+  # (6 consecutive passing checks 10s apart) so a scheduler-operator
+  # reconciliation that removes the taints after an initial pass cannot
+  # slip through unnoticed.
+  while (( stable_checks < 6 )); do
+    if taint_check; then
+      stable_checks=$(( stable_checks + 1 ))
+    else
+      stable_checks=0
+    fi
+    settle_attempts=$(( settle_attempts + 1 ))
+    if (( settle_attempts >= 36 )); then
+      echo "Post install validation failed. Expected $taint_count tainted control plane nodes that persisted after reconciliation settled."
+      exit 1
+    fi
     sleep 10
   done
-
-  if ! taint_check; then
-    echo "Post install validation failed. The $taint_count master taints did not persist after reconciliation settled (expected $taint_count tainted control plane nodes)."
-    exit 1
-  fi
 
   # Validation: reported cluster topologies
   control_plane_topology=$(oc get infrastructure cluster -o jsonpath='{.status.controlPlaneTopology}')
