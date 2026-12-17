@@ -1,12 +1,12 @@
 #!/bin/bash
 #
-# test-static-ip.sh - configuration step of the 'static_ip' e2e test case.
+# test-static-ip.sh - configuration step of the 'agent_tui_static_ip' e2e test case.
 #
 # Drives the agent TUI (and nmtui within it) via "virsh send-key" to assign a
 # static IPv4 address and hostname to a single node, creating a NEW
 # NetworkManager connection so coreos-installer's --copy-network preserves the
 # static config into the installed system. The matching verification step runs
-# at the end of the install (see test_case_verify_static_ip in
+# at the end of the install (see test_case_verify_agent_tui_static_ip in
 # agent/06_agent_create_cluster.sh).
 #
 # Example configuration applied to a node:

@@ -6,7 +6,7 @@
 {% set iscsi_macs = agent_nodes_iscsi_macs.split(',') %}
 {% set iscsi_ips = agent_nodes_iscsi_ips.split(',') %}
 {% set hostnames = agent_nodes_hostnames.split(',') %}
-{% set test_cases = agent_test_cases.split(',') %}
+{% set test_cases = agent_test_cases.replace('\n', ',').split(',') | map('trim') | list %}
 apiVersion: v1alpha1
 metadata:
   name: {{ cluster_name }}

@@ -52,7 +52,11 @@ function iscsi_nic_mac() {
         master)  base=0 ;;
         arbiter) base=64 ;;
         worker)  base=128 ;;
-        *)       base=192 ;;
+        extraworker) base=192 ;;
+        *)
+            echo "ERROR: iscsi_nic_mac: unknown node type '${node_type}'" >&2
+            return 1
+            ;;
     esac
     printf '52:54:00:91:45:%02x' $((base + node_num))
 }
@@ -68,9 +72,36 @@ function iscsi_nic_ip() {
         master)  offset=0 ;;
         arbiter) offset=${NUM_MASTERS} ;;
         worker)  offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0})) ;;
-        *)       offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+        extraworker) offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+        *)
+            echo "ERROR: iscsi_nic_ip: unknown node type '${node_type}'" >&2
+            return 1
+            ;;
     esac
     echo "${ISCSI_NETWORK_SUBNET}.$((20 + offset + node_num))"
+}
+
+# Host index, within EXTERNAL_SUBNET_V4/V6, of a node's baremetal address as set
+# in agent-config.yaml. Ordered masters, arbiters, workers, extra workers.
+function agent_node_ip_index() {
+    local node_type=${1}
+    local node_num=${2}
+    local base=80   # outside the range used for DHCP
+    local offset
+    if [[ "${NETWORKING_MODE}" == "DHCP" ]]; then
+        base=20
+    fi
+    case "${node_type}" in
+        master)  offset=0 ;;
+        arbiter) offset=${NUM_MASTERS} ;;
+        worker)  offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0})) ;;
+        extraworker) offset=$((NUM_MASTERS + ${NUM_ARBITERS:-0} + NUM_WORKERS)) ;;
+        *)
+            echo "ERROR: agent_node_ip_index: unknown node type '${node_type}'" >&2
+            return 1
+            ;;
+    esac
+    echo $((base + offset + node_num))
 }
 
 # For OVE CI jobs, this config var may be provided directly as a dependency by the test.
@@ -148,7 +179,45 @@ if [ "${AGENT_E2E_TEST_BOOT_MODE}" == "ISO_NO_REGISTRY" ] ; then
     fi
 fi
 
-# Static IP assignment for the 'static_ip' agent TUI test case.
+# Valid AGENT_TEST_CASES entries (see config_example.sh).
+export AGENT_VALID_TEST_CASES="bad_dns agent_tui_static_ip verify_static_ips"
+
+# has_agent_test_case <name> - succeed if <name> is exactly one of the
+# comma-separated AGENT_TEST_CASES entries (leading and trailing whitespace is
+# ignored and newlines count as commas, as in agent-config_yaml.j2). The match
+# is case-sensitive even under the caller's nocasematch.
+function has_agent_test_case() {
+    local entry entries restore rc=1 cases=${AGENT_TEST_CASES:-}
+    restore=$(shopt -p nocasematch || true)
+    shopt -u nocasematch
+    IFS=, read -ra entries <<< "${cases//$'\n'/,}"
+    for entry in "${entries[@]}"; do
+        read -r entry <<< "${entry}"
+        if [[ "${entry}" == "$1" ]]; then
+            rc=0
+            break
+        fi
+    done
+    ${restore}
+    return ${rc}
+}
+
+# validate_agent_test_cases - exit if AGENT_TEST_CASES has an unknown entry (a
+# typo or a renamed test case), which would otherwise be silently ignored.
+function validate_agent_test_cases() {
+    local entry entries cases=${AGENT_TEST_CASES:-}
+    IFS=, read -ra entries <<< "${cases//$'\n'/,}"
+    for entry in "${entries[@]}"; do
+        read -r entry <<< "${entry}"
+        [[ -z "${entry}" ]] && continue
+        if ! AGENT_TEST_CASES="${AGENT_VALID_TEST_CASES// /,}" has_agent_test_case "${entry}"; then
+            echo "ERROR: unknown AGENT_TEST_CASES entry '${entry}'; valid: ${AGENT_VALID_TEST_CASES// /, }"
+            exit 1
+        fi
+    done
+}
+
+# Static IP assignment for the 'agent_tui_static_ip' agent TUI test case.
 # The rendezvous node (first master) is assigned .80 and each subsequent node
 # increments by one, ordered masters, then workers, then arbiters.
 export AGENT_STATIC_IP_PREFIX="192.168.111"
@@ -168,9 +237,9 @@ function staticIPForNode() {
 }
 
 function getRendezvousIP() {
-    # For the 'static_ip' test case the rendezvous node is assigned a known
-    # static IP via the agent TUI, so return that directly.
-    if [[ "${AGENT_TEST_CASES:-}" =~ "static_ip" ]]; then
+    # For the 'agent_tui_static_ip' test case the rendezvous node is assigned a
+    # known static IP via the agent TUI, so return that directly.
+    if has_agent_test_case agent_tui_static_ip; then
         staticIPForNode master 0
         return
     fi
