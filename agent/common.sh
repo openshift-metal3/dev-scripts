@@ -224,11 +224,50 @@ function cp2dual1_setup() {
 
     oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Unmanaged"}}'
 
-    mapfile -t master_nodes < <(oc get nodes --selector=node-role.kubernetes.io/master -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort)
+    local nodes_out
+    if ! nodes_out=$(oc get nodes --selector=node-role.kubernetes.io/master -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); then
+        echo "ERROR: failed to list control plane nodes."
+        return 1
+    fi
+
+    mapfile -t master_nodes < <(printf '%s\n' "$nodes_out" | sort)
+
+    if (( ${#master_nodes[@]} < NUM_MASTERS )); then
+        echo "ERROR: expected at least ${NUM_MASTERS} control plane nodes to select from, got ${#master_nodes[@]}."
+        return 1
+    fi
 
     tainted_nodes=( "${master_nodes[@]:$NUM_SCHEDULABLE_MASTERS}" )
 
+    local taint_count=$(( NUM_MASTERS - NUM_SCHEDULABLE_MASTERS ))
+
     for node in "${tainted_nodes[@]}"; do
-        oc adm taint nodes "$node" node-role.kubernetes.io/master=:NoSchedule || true
+        if ! oc adm taint nodes "$node" node-role.kubernetes.io/master=:NoSchedule; then
+            # Tolerate only an already-correct taint; propagate other failures
+            if ! oc get node "$node" -o json | \
+                jq -e '.spec.taints[]? | select(.key == "node-role.kubernetes.io/master" and .effect == "NoSchedule")' >/dev/null; then
+                echo "ERROR: failed to taint control plane node ${node}."
+                return 1
+            fi
+        fi
+        # Compact masters also carry the worker role label; remove it so the
+        # tainted nodes are pure control plane and only the first
+        # NUM_SCHEDULABLE_MASTERS masters keep the worker role.
+        if ! oc label node "$node" node-role.kubernetes.io/worker- --overwrite; then
+            # Tolerate only an already-absent label; propagate other failures
+            if [[ -n "$(oc get node "$node" -o jsonpath='{.metadata.labels.node-role\.kubernetes\.io/worker}')" ]]; then
+                echo "ERROR: failed to remove the worker role label from ${node}."
+                return 1
+            fi
+        fi
     done
+
+    # Verify the final state before reporting success
+    local actual_tainted
+    actual_tainted=$(oc get nodes --selector=node-role.kubernetes.io/master -o json | \
+        jq -r '[.items[] | select(.spec.taints[]? | .key == "node-role.kubernetes.io/master" and .effect == "NoSchedule")] | length')
+    if (( actual_tainted != taint_count )); then
+        echo "ERROR: expected ${taint_count} tainted control plane nodes after setup, got ${actual_tainted}."
+        return 1
+    fi
 }

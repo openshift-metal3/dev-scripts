@@ -57,6 +57,15 @@ if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]];
     (( actual_tainted == taint_count ))
   }
 
+  # Only the first NUM_SCHEDULABLE_MASTERS masters may keep the worker role
+  # label; cp2dual1_setup removes it from the tainted ones.
+  worker_label_check() {
+    local actual_workers
+    actual_workers=$(oc get nodes --selector=node-role.kubernetes.io/worker -o json | \
+      jq -r '.items | length')
+    (( actual_workers == NUM_SCHEDULABLE_MASTERS ))
+  }
+
   settle_attempts=0
   stable_checks=0
   # Require the taint state to hold consistently over a 60s settle window
@@ -64,14 +73,20 @@ if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]];
   # reconciliation that removes the taints after an initial pass cannot
   # slip through unnoticed.
   while (( stable_checks < 6 )); do
-    if taint_check; then
+    if taint_check && worker_label_check; then
       stable_checks=$(( stable_checks + 1 ))
     else
       stable_checks=0
     fi
+    # Accept success as soon as it is reached, before applying the attempt
+    # limit, so six consecutive passing checks ending at the last permitted
+    # attempt are not reported as failure.
+    if (( stable_checks >= 6 )); then
+      break
+    fi
     settle_attempts=$(( settle_attempts + 1 ))
     if (( settle_attempts >= 36 )); then
-      echo "Post install validation failed. Expected $taint_count tainted control plane nodes that persisted after reconciliation settled."
+      echo "Post install validation failed. Expected $taint_count tainted control plane nodes (and $NUM_SCHEDULABLE_MASTERS worker-labeled nodes) that persisted after reconciliation settled."
       exit 1
     fi
     sleep 10
