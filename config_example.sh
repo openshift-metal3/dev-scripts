@@ -1096,14 +1096,14 @@ set -x
 
 # NUM_SCHEDULABLE_MASTERS -
 # Type: number. Default: 1. Used only with the CP2DUAL1 agent scenario.
-# Installs a compact cluster (3 masters, 0 workers, controlPlaneTopology=HighlyAvailable,
-# infrastructureTopology=SingleReplica) and then taints
+# Installs a compact cluster (3 masters, 0 workers) and then taints
 # node-role.kubernetes.io/master=:NoSchedule on NUM_MASTERS - NUM_SCHEDULABLE_MASTERS
 # masters, leaving only NUM_SCHEDULABLE_MASTERS dual-role (schedulable) masters.
-# The schedulers.config.openshift.io/cluster CR is set to managementState:Unmanaged
-# before the taints are applied, because with mastersSchedulable:true (the compact
-# default) the kube-scheduler operator strips the master taint from every master,
-# and with mastersSchedulable:false it taints all of them.
+# The installer reports infrastructureTopology=HighlyAvailable for 0 workers, so
+# post-install the scenario switches it to SingleReplica and sets the default
+# ingresscontroller to 1 replica, so infra workloads fit on the schedulable master(s).
+# The taints are applied with mastersSchedulable:true (the compact default); the
+# machine-config-operator may strip them again if the Scheduler config is reconciled.
 #export NUM_SCHEDULABLE_MASTERS=1
 
 # Uncomment the following line to deploy the MCE operator, and to automatically import the current cluster as the hub cluster

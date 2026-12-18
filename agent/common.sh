@@ -209,22 +209,26 @@ function get_repo_overrides() {
 # CP2DUAL1 scenario setup: make NUM_MASTERS - NUM_SCHEDULABLE_MASTERS masters
 # pure control-plane nodes by tainting them node-role.kubernetes.io/master=:NoSchedule,
 # leaving only the first NUM_SCHEDULABLE_MASTERS masters schedulable (dual-role).
-# While spec.mastersSchedulable is true (the installer default for compact, since
-# there are no compute nodes), the cluster-kube-scheduler-operator reconciliation
-# (makeMasterNodeSchedulable) strips the master NoSchedule taint from every master
-# node, so taints applied here would not persist. Setting mastersSchedulable:false
-# instead would taint *all* masters, including the one that must stay schedulable.
-# Freeze the operator's reconciliation by setting its CR to Unmanaged before
-# applying the taints.
-# Restore with: oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Managed"}}'
+# The installer reports infrastructureTopology=HighlyAvailable for a cluster with
+# no compute nodes, which makes infra operators (ingress, monitoring, ...) run HA
+# replicas that cannot all fit on a single schedulable node. Switch the topology
+# to SingleReplica and pin the default router to one replica before tainting.
+# The taints are applied while spec.mastersSchedulable stays true (the compact
+# default); setting it to false would taint *all* masters. Note that the
+# machine-config-operator node controller may strip the taints again if the
+# Scheduler config is reconciled later; 08_agent_post_install_validation.sh
+# verifies they persist.
 function cp2dual1_setup() {
     if [[ "${SCENARIO:-}" != "CP2DUAL1" ]] || [[ -z ${NUM_SCHEDULABLE_MASTERS:-} ]]; then
         return 0
     fi
 
-    oc patch scheduler cluster --type=merge -p '{"spec":{"managementState":"Unmanaged"}}'
+    oc patch infrastructure cluster --subresource=status --type=merge \
+        -p '{"status":{"infrastructureTopology":"SingleReplica"}}'
+    oc patch ingresscontroller/default -n openshift-ingress-operator --type=merge \
+        -p '{"spec":{"replicas":1}}'
 
-    local nodes_out
+    local nodes_out master_nodes tainted_nodes node
     if ! nodes_out=$(oc get nodes --selector=node-role.kubernetes.io/master -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); then
         echo "ERROR: failed to list control plane nodes."
         return 1
@@ -253,7 +257,7 @@ function cp2dual1_setup() {
         # Compact masters also carry the worker role label; remove it so the
         # tainted nodes are pure control plane and only the first
         # NUM_SCHEDULABLE_MASTERS masters keep the worker role.
-        if ! oc label node "$node" node-role.kubernetes.io/worker- --overwrite; then
+        if ! oc label node "$node" node-role.kubernetes.io/worker-; then
             # Tolerate only an already-absent label; propagate other failures
             if [[ -n "$(oc get node "$node" -o jsonpath='{.metadata.labels.node-role\.kubernetes\.io/worker}')" ]]; then
                 echo "ERROR: failed to remove the worker role label from ${node}."
@@ -270,4 +274,8 @@ function cp2dual1_setup() {
         echo "ERROR: expected ${taint_count} tainted control plane nodes after setup, got ${actual_tainted}."
         return 1
     fi
+
+    # Let the infra operators reschedule their workloads onto the schedulable
+    # master(s) and settle with the new topology
+    oc adm wait-for-stable-cluster --minimum-stable-period=2m --timeout=30m
 }

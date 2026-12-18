@@ -46,14 +46,16 @@ fi
 # NUM_SCHEDULABLE_MASTERS must carry the node-role.kubernetes.io/master=:NoSchedule
 # taint. The taints are applied by cp2dual1_setup in 06_agent_create_cluster.sh;
 # this only verifies that they are in place and that they persisted after the
-# scheduler operator reconciliation settled.
-if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]]; then
+# cluster settled, and that infra workloads run with a single-replica topology.
+# Skipped when 06 exits before install-complete, since the setup never ran.
+if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]] && \
+   [[ "${AGENT_WAIT_FOR_INSTALL_COMPLETE}" != "false" ]]; then
   taint_count=$(( NUM_MASTERS - NUM_SCHEDULABLE_MASTERS ))
 
   taint_check() {
     local actual_tainted
     actual_tainted=$(oc get nodes --selector=node-role.kubernetes.io/master -o json | \
-      jq -r '.items[] | select(.spec.taints[]? | .key == "node-role.kubernetes.io/master" and .effect == "NoSchedule") | .metadata.name' | wc -l)
+      jq -r '[.items[] | select(.spec.taints[]? | .key == "node-role.kubernetes.io/master" and .effect == "NoSchedule")] | length')
     (( actual_tainted == taint_count ))
   }
 
@@ -69,7 +71,7 @@ if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]];
   settle_attempts=0
   stable_checks=0
   # Require the taint state to hold consistently over a 60s settle window
-  # (6 consecutive passing checks 10s apart) so a scheduler-operator
+  # (6 consecutive passing checks 10s apart) so a machine-config-operator
   # reconciliation that removes the taints after an initial pass cannot
   # slip through unnoticed.
   while (( stable_checks < 6 )); do
@@ -96,6 +98,19 @@ if [[ "${SCENARIO:-}" == "CP2DUAL1" ]] && [[ -n ${NUM_SCHEDULABLE_MASTERS:-} ]];
   control_plane_topology=$(oc get infrastructure cluster -o jsonpath='{.status.controlPlaneTopology}')
   infrastructure_topology=$(oc get infrastructure cluster -o jsonpath='{.status.infrastructureTopology}')
   echo "controlPlaneTopology: ${control_plane_topology}, infrastructureTopology: ${infrastructure_topology}"
+  if [[ "${control_plane_topology}" != "HighlyAvailable" ]] || [[ "${infrastructure_topology}" != "SingleReplica" ]]; then
+    echo "Post install validation failed. Expected controlPlaneTopology HighlyAvailable and infrastructureTopology SingleReplica."
+    exit 1
+  fi
+
+  # Validation: ingress runs a single router replica on the schedulable master(s)
+  oc wait co/ingress --for=condition=Available=True --timeout=10m
+  oc wait co/ingress --for=condition=Degraded=False --timeout=10m
+  ready_routers=$(oc get deployment/router-default -n openshift-ingress -o jsonpath='{.status.readyReplicas}')
+  if [[ "${ready_routers}" != "1" ]]; then
+    echo "Post install validation failed. Expected 1 ready router-default replica, found ${ready_routers:-0}."
+    exit 1
+  fi
 fi
 
 oc get clusterversion
