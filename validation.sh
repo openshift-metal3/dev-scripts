@@ -100,15 +100,19 @@ function early_deploy_validation() {
             exit 1
         fi
     fi
-    # Verify the registry token too, when it is for a different cluster
-    if [ ${#CI_REGISTRY_TOKEN} != 0 ] && [ "${CI_REGISTRY_SERVER}" != "${CI_SERVER}" ] && [ ${LOGIN_CHECK} == "true" ]; then
-        _test_token=$(mktemp --tmpdir "test-token--XXXXXXXXXX")
-        _tmpfiles="$_tmpfiles $_test_token"
+    # Verify the registry token too, unless it is the CI_SERVER/CI_TOKEN pair
+    # already checked above. CI uses its own pull secret and never needs it.
+    if [ "${OPENSHIFT_CI}" != "true" ] && [ ${#CI_REGISTRY_TOKEN} != 0 ] && [ ${LOGIN_CHECK} == "true" ]; then
+        # Don't echo the tokens into the logs
         set +x
-        if ! oc login "https://${CI_REGISTRY_SERVER}:6443" --kubeconfig="$_test_token" --token="${CI_REGISTRY_TOKEN}" > /dev/null; then
-            error "CI_REGISTRY_TOKEN is not valid for ${CI_REGISTRY_SERVER} (needed to pull from ${CI_REGISTRY})."
-            error "Please login to https://${CI_REGISTRY_SERVER/#api./console-openshift-console.apps.}/ and copy the token from the login command."
-            exit 1
+        if [ "${CI_REGISTRY_SERVER}" != "${CI_SERVER}" ] || [ "${CI_REGISTRY_TOKEN}" != "${CI_TOKEN}" ]; then
+            _test_token=$(mktemp --tmpdir "test-token--XXXXXXXXXX")
+            _tmpfiles="$_tmpfiles $_test_token"
+            if ! oc login "https://${CI_REGISTRY_SERVER}:6443" --kubeconfig="$_test_token" --token="${CI_REGISTRY_TOKEN}" > /dev/null; then
+                error "CI_REGISTRY_TOKEN is not valid for ${CI_REGISTRY_SERVER} (needed to pull from ${CI_REGISTRY})."
+                error "Please login to https://${CI_REGISTRY_SERVER/#api./console-openshift-console.apps.}/ and copy the token from the login command."
+                exit 1
+            fi
         fi
         set -x
     fi
