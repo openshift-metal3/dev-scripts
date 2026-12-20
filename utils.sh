@@ -1029,6 +1029,20 @@ function write_pull_secret() {
 
     verify_pull_secret
 
+    if [[ "${OPENSHIFT_RELEASE_IMAGE}" != *"registry.ci.openshift.org"* ]] && \
+       [[ "${OPENSHIFT_RELEASE_IMAGE}" != *"quay-proxy.ci.openshift.org"* ]]; then
+        # The release image does not come from a CI registry: no CI registry
+        # credentials are needed, so skip the CI registry login and use the
+        # personal pull secret (merged with local registry credentials when
+        # mirroring is enabled). Mirrors the OPENSHIFT_CI branch above.
+        if use_registry ""; then
+            jq -s '.[0] * .[1]' "${PERSONAL_PULL_SECRET}" "${REGISTRY_CREDS}" > "${PULL_SECRET_FILE}"
+        else
+            cp "${PERSONAL_PULL_SECRET}" "${PULL_SECRET_FILE}"
+        fi
+        return
+    fi
+
     # Get a current pull secret for the CI registry using the token
     tmpkubeconfig=$(mktemp --tmpdir "kubeconfig--XXXXXXXXXX")
     _tmpfiles="$_tmpfiles $tmpkubeconfig"
