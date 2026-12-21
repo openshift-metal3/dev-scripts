@@ -100,6 +100,33 @@ function early_deploy_validation() {
             exit 1
         fi
     fi
+    # CI_REGISTRY_TOKEN defaults to CI_TOKEN when CI_REGISTRY_SERVER is
+    # CI_SERVER, so it is only empty when the registry needs a token for a
+    # different cluster (e.g. core-ci for quay-proxy). CI and OKD runs never
+    # use it (see write_pull_secret).
+    if [ "${OPENSHIFT_CI}" != "true" ] && [ ${#CI_REGISTRY_TOKEN} = 0 ] && [ "${OPENSHIFT_RELEASE_TYPE}" != "okd" ]; then
+        error "No CI_REGISTRY_TOKEN set in ${CONFIG} (needed to pull from ${CI_REGISTRY})."
+        error "Please login to https://${CI_REGISTRY_SERVER/#api./console-openshift-console.apps.}/ and copy the token from the login command to set CI_REGISTRY_TOKEN."
+        error "Refer to https://github.com/openshift-metal3/dev-scripts#configuration for details."
+        exit 1
+    fi
+    # Verify the registry token too, unless it is the CI_SERVER/CI_TOKEN pair
+    # already checked above.
+    if [ "${OPENSHIFT_CI}" != "true" ] && [ "${OPENSHIFT_RELEASE_TYPE}" != "okd" ] && \
+       [ ${#CI_REGISTRY_TOKEN} != 0 ] && [ ${LOGIN_CHECK} == "true" ]; then
+        # Don't echo the tokens into the logs
+        set +x
+        if [ "${CI_REGISTRY_SERVER}" != "${CI_SERVER}" ] || [ "${CI_REGISTRY_TOKEN}" != "${CI_TOKEN}" ]; then
+            _test_token=$(mktemp --tmpdir "test-token--XXXXXXXXXX")
+            _tmpfiles="$_tmpfiles $_test_token"
+            if ! oc login "https://${CI_REGISTRY_SERVER}:6443" --kubeconfig="$_test_token" --token="${CI_REGISTRY_TOKEN}" > /dev/null; then
+                error "CI_REGISTRY_TOKEN is not valid for ${CI_REGISTRY_SERVER} (needed to pull from ${CI_REGISTRY})."
+                error "Please login to https://${CI_REGISTRY_SERVER/#api./console-openshift-console.apps.}/ and copy the token from the login command."
+                exit 1
+            fi
+        fi
+        set -x
+    fi
 }
 
 function early_bgp_vip_validation() {

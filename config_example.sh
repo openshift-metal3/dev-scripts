@@ -24,6 +24,23 @@ set -x
 #
 #export CI_REGISTRY=registry.ci.openshift.org
 
+# CI_REGISTRY_SERVER -
+# API server of the cluster that grants pull access to CI_REGISTRY.
+# Default: api.master.ci.devcluster.openshift.com (core-ci) for
+# quay-proxy.ci.openshift.org, otherwise CI_SERVER.
+#
+#export CI_REGISTRY_SERVER=api.master.ci.devcluster.openshift.com
+
+# CI_REGISTRY_TOKEN -
+# Token for CI_REGISTRY_SERVER. Required with the default CI_REGISTRY
+# (quay-proxy.ci.openshift.org), except in CI (OPENSHIFT_CI=true).
+# Get it from https://console-openshift-console.apps.master.ci.devcluster.openshift.com/
+# the same way as CI_TOKEN. Defaults to CI_TOKEN when CI_REGISTRY_SERVER is
+# CI_SERVER, e.g. with CI_REGISTRY=registry.ci.openshift.org.
+set +x
+#export CI_REGISTRY_TOKEN=''
+set -x
+
 # OPENSHIFT_CI
 # This variable is intended to indicate that dev-scripts is running in a CI environment,
 # simplifying authentication and adapting to the needs of this environment. The following changes will apply:

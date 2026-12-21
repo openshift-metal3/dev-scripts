@@ -361,6 +361,21 @@ export CI_TOKEN=${CI_TOKEN:-}
 set -x
 export CI_SERVER=${CI_SERVER:-api.ci.l2s4.p1.openshiftapps.com}
 export CI_REGISTRY=${CI_REGISTRY:-quay-proxy.ci.openshift.org}
+# The cluster that grants pull access to CI_REGISTRY, and a token for it.
+# quay-proxy authenticates against core-ci; any other registry (e.g.
+# registry.ci.openshift.org) is assumed to be backed by CI_SERVER.
+if [[ "${CI_REGISTRY}" == "quay-proxy.ci.openshift.org" ]]; then
+    export CI_REGISTRY_SERVER=${CI_REGISTRY_SERVER:-api.master.ci.devcluster.openshift.com}
+else
+    export CI_REGISTRY_SERVER=${CI_REGISTRY_SERVER:-${CI_SERVER}}
+fi
+set +x
+if [[ "${CI_REGISTRY_SERVER}" == "${CI_SERVER}" ]]; then
+    export CI_REGISTRY_TOKEN=${CI_REGISTRY_TOKEN:-${CI_TOKEN}}
+else
+    export CI_REGISTRY_TOKEN=${CI_REGISTRY_TOKEN:-}
+fi
+set -x
 export PERSONAL_PULL_SECRET=${PERSONAL_PULL_SECRET:-$SCRIPTDIR/pull_secret.json}
 
 # Ensure working dir is always different than script dir. If not, some
