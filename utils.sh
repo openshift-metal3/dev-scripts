@@ -1058,6 +1058,14 @@ function verify_pull_secret() {
       fi
   fi
 
+  # CI_REGISTRY_TOKEN is only empty when CI_REGISTRY is backed by a cluster
+  # other than CI_SERVER (e.g. core-ci for quay-proxy), see common.sh.
+  if [[ ${#CI_REGISTRY_TOKEN} = 0 ]]; then
+      error "No CI_REGISTRY_TOKEN set (needed to pull from ${CI_REGISTRY})."
+      error "Please login to https://${CI_REGISTRY_SERVER/#api./console-openshift-console.apps.}/ and copy the token from the login command to set CI_REGISTRY_TOKEN."
+      exit 1
+  fi
+
   if ! grep -q cloud.openshift.com "${PERSONAL_PULL_SECRET}"; then
       error "No cloud.openshift.com pull secret in ${PERSONAL_PULL_SECRET}"
       error "Get a valid pull secret (json string) from https://cloud.redhat.com/openshift/install/pull-secret"
@@ -1096,27 +1104,22 @@ function write_pull_secret() {
     # that backs the registry (CI_REGISTRY_SERVER), which is not necessarily
     # CI_SERVER: quay-proxy.ci.openshift.org authenticates against core-ci.
     # Docs: https://docs.ci.openshift.org/how-tos/use-registries-in-build-farm/
-    if [[ ${#CI_REGISTRY_TOKEN} = 0 ]]; then
-        error "WARNING: CI_REGISTRY_TOKEN is not set: not adding credentials for ${CI_REGISTRY}."
-        error "WARNING: Images pulled from ${CI_REGISTRY} will fail. Copy a token from the login command at"
-        error "WARNING: https://${CI_REGISTRY_SERVER/#api./console-openshift-console.apps.} and set CI_REGISTRY_TOKEN."
-    else
-        tmpregkubeconfig=$(mktemp --tmpdir "kubeconfig--XXXXXXXXXX")
-        _tmpfiles="$_tmpfiles $tmpregkubeconfig"
-        # Don't echo the token into the logs
-        local xtrace_on=false
-        if [[ $- == *x* ]]; then xtrace_on=true; set +x; fi
-        oc login "https://${CI_REGISTRY_SERVER}:6443" --kubeconfig="$tmpregkubeconfig" --token="${CI_REGISTRY_TOKEN}" > /dev/null
-        if [[ $xtrace_on == true ]]; then set -x; fi
-        # Replace ':' in the username: oc whoami for a ServiceAccount returns
-        # system:serviceaccount:..., which breaks HTTP Basic Auth on quay-proxy.
-        # Humans (Rover) keep a usable whoami; SAs become colon-free.
-        oc --kubeconfig="$tmpregkubeconfig" whoami -t | \
-            podman login "${CI_REGISTRY}" \
-                --username "$(oc --kubeconfig="$tmpregkubeconfig" whoami | tr ':' '_')" \
-                --password-stdin \
-                --authfile "$tmppullsecret"
-    fi
+    # CI_REGISTRY_TOKEN is checked in verify_pull_secret.
+    tmpregkubeconfig=$(mktemp --tmpdir "kubeconfig--XXXXXXXXXX")
+    _tmpfiles="$_tmpfiles $tmpregkubeconfig"
+    # Don't echo the token into the logs
+    local xtrace_on=false
+    if [[ $- == *x* ]]; then xtrace_on=true; set +x; fi
+    oc login "https://${CI_REGISTRY_SERVER}:6443" --kubeconfig="$tmpregkubeconfig" --token="${CI_REGISTRY_TOKEN}" > /dev/null
+    if [[ $xtrace_on == true ]]; then set -x; fi
+    # Replace ':' in the username: oc whoami for a ServiceAccount returns
+    # system:serviceaccount:..., which breaks HTTP Basic Auth on quay-proxy.
+    # User account names are left unchanged; only ServiceAccount names change.
+    oc --kubeconfig="$tmpregkubeconfig" whoami -t | \
+        podman login "${CI_REGISTRY}" \
+            --username "$(oc --kubeconfig="$tmpregkubeconfig" whoami | tr ':' '_')" \
+            --password-stdin \
+            --authfile "$tmppullsecret"
 
     # Combine the personal pull secret with the CI registry credentials,
     # and with the local registry credentials only when mirroring is enabled.

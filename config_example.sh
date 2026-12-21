@@ -32,10 +32,11 @@ set -x
 #export CI_REGISTRY_SERVER=api.master.ci.devcluster.openshift.com
 
 # CI_REGISTRY_TOKEN -
-# Token for CI_REGISTRY_SERVER, needed to pull from quay-proxy.ci.openshift.org.
+# Token for CI_REGISTRY_SERVER. Required with the default CI_REGISTRY
+# (quay-proxy.ci.openshift.org), except in CI (OPENSHIFT_CI=true).
 # Get it from https://console-openshift-console.apps.master.ci.devcluster.openshift.com/
 # the same way as CI_TOKEN. Defaults to CI_TOKEN when CI_REGISTRY_SERVER is
-# CI_SERVER. If unset, no credentials are added for CI_REGISTRY.
+# CI_SERVER, e.g. with CI_REGISTRY=registry.ci.openshift.org.
 set +x
 #export CI_REGISTRY_TOKEN=''
 set -x
