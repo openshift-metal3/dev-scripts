@@ -1205,11 +1205,7 @@ EOF
 
 _tmpfiles=
 function removetmp(){
-    # _tmpfiles is a space-separated list of mktemp paths; split it so each
-    # path is removed (quoting the whole list as one argument removes nothing)
-    local -a files
-    read -ra files <<< "$_tmpfiles"
-    [ ${#files[@]} -gt 0 ] && rm -rf "${files[@]}" || true
+    [ -n "$_tmpfiles" ] && rm -rf "$_tmpfiles" || true
 }
 
 function auth_template_and_removetmp(){

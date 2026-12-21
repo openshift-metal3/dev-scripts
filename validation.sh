@@ -101,8 +101,9 @@ function early_deploy_validation() {
         fi
     fi
     # Verify the registry token too, unless it is the CI_SERVER/CI_TOKEN pair
-    # already checked above. CI uses its own pull secret and never needs it.
-    if [ "${OPENSHIFT_CI}" != "true" ] && [ ${#CI_REGISTRY_TOKEN} != 0 ] && [ ${LOGIN_CHECK} == "true" ]; then
+    # already checked above. CI and OKD runs never use it (see write_pull_secret).
+    if [ "${OPENSHIFT_CI}" != "true" ] && [ "${OPENSHIFT_RELEASE_TYPE}" != "okd" ] && \
+       [ ${#CI_REGISTRY_TOKEN} != 0 ] && [ ${LOGIN_CHECK} == "true" ]; then
         # Don't echo the tokens into the logs
         set +x
         if [ "${CI_REGISTRY_SERVER}" != "${CI_SERVER}" ] || [ "${CI_REGISTRY_TOKEN}" != "${CI_TOKEN}" ]; then
