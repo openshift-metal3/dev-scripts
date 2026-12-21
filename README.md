@@ -19,6 +19,8 @@ other components of OpenShift via support for a baremetal platform type.
 - run as a user with passwordless sudo access
 - get a valid pull secret (json string) from https://cloud.redhat.com/openshift/install/pull-secret
 - get a login token from console-openshift-console.apps.ci.l2s4.p1.openshiftapps.com
+- get a login token from console-openshift-console.apps.master.ci.devcluster.openshift.com
+  (needed to pull from quay-proxy.ci.openshift.org)
 
 # Instructions
 
@@ -65,6 +67,11 @@ Make a copy of the `config_example.sh` to `config_$USER.sh`.
 Go to https://console-openshift-console.apps.ci.l2s4.p1.openshiftapps.com/, click on your name in the top
 right, copy the login command, extract the token from the command and
 use it to set `CI_TOKEN` in `config_$USER.sh`.
+
+Do the same at https://console-openshift-console.apps.master.ci.devcluster.openshift.com/
+and use that token to set `CI_REGISTRY_TOKEN` in `config_$USER.sh`. The default
+`CI_REGISTRY` (quay-proxy.ci.openshift.org) authenticates against this cluster,
+not the one that issues `CI_TOKEN`.
 
 Save the secret obtained from [cloud.openshift.com](https://cloud.redhat.com/openshift/install/pull-secret) to
 `pull_secret.json`.
