@@ -12,7 +12,11 @@ fi
 
 LOGDIR="${SCRIPTDIR}/logs"
 source "$SCRIPTDIR/logging.sh"
+source "$SCRIPTDIR/agent/junit.sh"
 source "$SCRIPTDIR/common.sh"
+
+report_abi_status installation_started  
+
 source "$SCRIPTDIR/network.sh"
 source "$SCRIPTDIR/utils.sh"
 source "$SCRIPTDIR/validation.sh"
@@ -571,6 +575,7 @@ function wait_for_cluster_ready() {
 
   if [ "${AGENT_WAIT_FOR_INSTALL_COMPLETE}" == "false" ]; then
       echo "Skipping agent wait-for install-complete"
+      report_abi_status installation_skipped
       exit 0
   fi
 
@@ -947,6 +952,7 @@ case "${AGENT_E2E_TEST_BOOT_MODE}" in
     ocp_dir_abs_path="$(realpath "${OCP_DIR}")"
     pushd agent/isobuilder/ui_driven_cluster_installation
     RENDEZVOUS_IP=$rendezvousIP OCP_DIR=$ocp_dir_abs_path INGRESS_VIPS=${INGRESS_VIPS:-} API_VIPS=${API_VIPS:-} go run main.go
+    report_abi_status installation_completed
     popd
 
     # Verification step of the 'agent_tui_static_ip' test case: now that
@@ -997,6 +1003,7 @@ fi
 
 
 wait_for_cluster_ready
+report_abi_status installation_completed
 
 if has_agent_test_case verify_static_ips; then
     run_verify_static_ips || exit 1
