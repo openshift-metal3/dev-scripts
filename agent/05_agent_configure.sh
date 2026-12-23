@@ -6,6 +6,7 @@ SCRIPTDIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
 
 LOGDIR="${SCRIPTDIR}/logs"
 source "$SCRIPTDIR/logging.sh"
+source "$SCRIPTDIR/agent/junit.sh"
 source "$SCRIPTDIR/common.sh"
 source "$SCRIPTDIR/network.sh"
 source "$SCRIPTDIR/release_info.sh"
@@ -805,3 +806,5 @@ fi
 if [[ "${NODES_PLATFORM}" != "baremetal" ]]; then
     enable_isolated_baremetal_network
 fi
+
+report_abi_status setup_completed

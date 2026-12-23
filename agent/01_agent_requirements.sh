@@ -6,6 +6,10 @@ SCRIPTDIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )/.." && pwd )"
 
 LOGDIR="${SCRIPTDIR}/logs"
 source "$SCRIPTDIR/logging.sh"
+source "$SCRIPTDIR/agent/junit.sh"
+
+report_abi_status setup_started
+
 source "$SCRIPTDIR/common.sh"
 source "$SCRIPTDIR/agent/common.sh"
 source "$SCRIPTDIR/utils.sh"
